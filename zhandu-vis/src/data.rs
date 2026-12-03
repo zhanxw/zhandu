@@ -119,7 +119,7 @@ impl Store {
             "allocated",
             "all",
             "",
-            &|_| {},
+            &|_, _, _| {},
             &|| false,
             &|_| {},
         )
@@ -132,7 +132,7 @@ impl Store {
         metric: &str,
         kind: &str,
         owner: &str,
-        publish: &dyn Fn(serde_json::Value),
+        publish: &dyn Fn(serde_json::Value, &Connection, &Snapshot),
         cancelled: &dyn Fn() -> bool,
         register: &dyn Fn(&Connection),
     ) -> Result<Self> {
@@ -223,15 +223,11 @@ impl Store {
             if published.is_none_or(|t: Instant| t.elapsed() >= Duration::from_millis(500))
                 || last == before
             {
-                publish(preview.value(
+                publish(
+                    preview.value(&db, &snap, metric, kind, owner, last + 1, last == before)?,
                     &db,
                     &snap,
-                    metric,
-                    kind,
-                    owner,
-                    last + 1,
-                    last == before,
-                )?);
+                );
                 published = Some(Instant::now());
             }
             if last == before {
@@ -247,6 +243,17 @@ impl Store {
             return Err("Request superseded".into());
         }
         progress("Indexing private viewer database".into());
+        #[cfg(debug_assertions)]
+        if let Ok(delay) = std::env::var("ZHANDU_VIS_TEST_INDEX_DELAY_MS")
+            && let Ok(ms) = delay.parse::<u64>()
+        {
+            for _ in 0..ms.min(15000) / 20 {
+                if cancelled() {
+                    return Err("Request superseded".into());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
         db.execute_batch(
             "CREATE INDEX parent_idx ON nodes(parent); CREATE INDEX dirs_idx ON nodes(is_dir,id);",
         )?;
@@ -330,25 +337,7 @@ impl Store {
         )?)
     }
     pub fn path(&self, id: i64) -> Result<PathBuf> {
-        let mut id = id;
-        let mut parts = Vec::new();
-        while id != 0 {
-            if parts.len() > 4096 {
-                return Err("Path is too deep".into());
-            }
-            let (parent, name): (i64, Vec<u8>) =
-                self.db
-                    .query_row("SELECT parent,name FROM nodes WHERE id=?", [id], |r| {
-                        Ok((r.get(0)?, r.get(1)?))
-                    })?;
-            parts.push(decode(name)?);
-            id = parent;
-        }
-        let mut path = self.snapshot.root_path.clone();
-        for p in parts.into_iter().rev() {
-            path.push(p);
-        }
-        Ok(path)
+        native_path(&self.db, &self.snapshot, id)
     }
     pub fn view(&self, id: i64, metric: &str, files: bool) -> Result<serde_json::Value> {
         let metric = if metric == "apparent" { "tp" } else { "ta" };
@@ -388,22 +377,6 @@ impl Store {
         Ok(
             serde_json::json!({"snapshot":self.snapshot,"tree":tree,"breadcrumbs":crumbs,"users":self.users,"groups":self.groups,"files":large,"max_items":MAX_ITEMS,"file_limit":512,"filter":{"kind":self.filter.0,"owner":self.filter.1}}),
         )
-    }
-    pub fn metadata_jobs(&self, value: &serde_json::Value) -> Result<Vec<(PathBuf, (i64, i64))>> {
-        value["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|e| {
-                let id = e["id"].as_i64().unwrap();
-                let identity =
-                    self.db
-                        .query_row("SELECT dev,ino FROM nodes WHERE id=?", [id], |r| {
-                            Ok((r.get(0)?, r.get(1)?))
-                        })?;
-                Ok((self.path(id)?, identity))
-            })
-            .collect()
     }
     pub fn top_view(
         &self,
@@ -462,6 +435,51 @@ impl Store {
         }
         Ok(root)
     }
+}
+pub fn native_path(db: &Connection, snapshot: &Snapshot, id: i64) -> Result<PathBuf> {
+    let mut id = id;
+    let mut parts = Vec::new();
+    while id != 0 {
+        if parts.len() > 4096 {
+            return Err("Path is too deep".into());
+        }
+        let (parent, name): (i64, Vec<u8>) =
+            db.query_row("SELECT parent,name FROM nodes WHERE id=?", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        parts.push(decode(name)?);
+        id = parent;
+    }
+    let mut path = snapshot.root_path.clone();
+    for p in parts.into_iter().rev() {
+        path.push(p);
+    }
+    Ok(path)
+}
+pub fn metadata_plan(
+    db: &Connection,
+    snapshot: &Snapshot,
+    value: &serde_json::Value,
+) -> Result<crate::metadata::Plan> {
+    let files = value["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            let id = e["id"].as_i64().unwrap();
+            let identity = db.query_row("SELECT dev,ino FROM nodes WHERE id=?", [id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+            Ok(crate::metadata::File {
+                id,
+                key: (native_path(db, snapshot, id)?, identity),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(crate::metadata::Plan {
+        root: snapshot.root_path.clone(),
+        files,
+    })
 }
 pub fn display_name(bytes: Vec<u8>) -> String {
     decode(bytes)
@@ -623,7 +641,7 @@ mod tests {
             "apparent",
             "uid",
             "2",
-            &|v| previews.borrow_mut().push(v),
+            &|v, _, _| previews.borrow_mut().push(v),
             &|| false,
             &|_| {},
         )
@@ -652,7 +670,7 @@ mod tests {
                 "allocated",
                 "all",
                 "",
-                &|_| panic!("cancelled import published"),
+                &|_, _, _| panic!("cancelled import published"),
                 &|| true,
                 &|_| {},
             )

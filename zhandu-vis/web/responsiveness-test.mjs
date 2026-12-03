@@ -18,7 +18,7 @@ try {
  await page.goto(url);
  await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Saved snapshot'));
  await page.click('[data-lens="scatter"]');
- await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Reading live timestamps'));
+ await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Timestamps:'));
  const origin=new URL(url).origin,token=new URL(url).hash.slice(1);
  const state=await (await fetch(origin+'/api/result',{headers:{Authorization:'Bearer '+token}})).json();
  assert.equal(state.result,null,'test must switch while metadata is still running');
@@ -37,14 +37,14 @@ try {
  while(Date.now()<deadline){const result=await (await fetch(origin+'/api/result',{headers:{Authorization:'Bearer '+token}})).json();if(result.id===last.id&&result.result){assert.ok(!result.result.error);completed=true;break;}await new Promise(r=>setTimeout(r,20));}
  assert.ok(completed,'latest cached-size view waited behind timestamp jobs');
  await page.click('[data-lens="scatter"]');
- await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Reading live timestamps'));
+ await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Timestamps:'));
  await page.click('[data-lens="icicle"]');
  await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Saved snapshot'),null,{timeout:1500});
  await page.waitForTimeout(2500);
  assert.equal(await page.locator('#lens-title').textContent(),'Icicle');
  assert.ok((await page.locator('#status').textContent()).includes('Saved snapshot'),'late metadata overwrote selected lens');
  await page.click('[data-lens="scatter"]');
- await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Reading live timestamps'));
+ await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Timestamps:'));
  const stopStart=Date.now();
  const exited=new Promise(resolve=>server.once('exit',resolve));server.kill('SIGINT');
  await Promise.race([exited,new Promise((_,reject)=>setTimeout(()=>reject(Error('Ctrl-C waited for metadata')),1500))]);

@@ -1,5 +1,6 @@
 mod data;
 mod latest;
+mod metadata;
 mod preview;
 use clap::Parser;
 use serde::Deserialize;
@@ -69,6 +70,11 @@ struct State {
     result: Option<Value>,
     preview: Option<Value>,
     revision: u64,
+    display_version: u64,
+    timestamps_enabled: bool,
+    metadata_progress: String,
+    plan: Option<metadata::Plan>,
+    priority: Option<i64>,
 }
 fn parse_host(value: &str) -> Result<IpAddr, String> {
     if value.eq_ignore_ascii_case("localhost") {
@@ -172,96 +178,16 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         result: None,
         preview: None,
         revision: 0,
+        display_version: 0,
+        timestamps_enabled: false,
+        metadata_progress: String::new(),
+        plan: None,
+        priority: None,
     }));
     let interrupts = Arc::new(Mutex::new(Vec::<rusqlite::InterruptHandle>::new()));
     let worker_interrupts = Arc::clone(&interrupts);
-    // Metadata enrichment never occupies the import/query worker. One active
-    // job plus one queued job bounds filesystem concurrency and retained data.
-    type MetadataJob = (u64, Value, PathBuf, Vec<(PathBuf, (i64, i64))>, bool);
-    let metadata_send = Arc::new(latest::Latest::<MetadataJob>::new());
-    let metadata_receive = Arc::clone(&metadata_send);
-    let metadata_state = Arc::clone(&state);
-    thread::Builder::new()
-        .name("zhandu-vis-metadata".into())
-        .spawn(move || {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(2)
-                .build()
-                .unwrap();
-            let in_flight=Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            let mut cache = std::collections::HashMap::<(PathBuf,(i64,i64)),(u64,std::time::Instant)>::new();
-            while let Some((id, mut value, root, jobs, refresh)) = metadata_receive.recv() {
-                if metadata_state.lock().unwrap().id != id {continue;}
-                cache.retain(|_,(_,time)| time.elapsed()<std::time::Duration::from_secs(60));
-                let (done, completions)=std::sync::mpsc::channel();
-                let mut remaining=0;
-                let mut pending=std::collections::VecDeque::new();
-                for (index,(path,identity)) in jobs.iter().enumerate() {
-                    let cached=if refresh {None} else {cache.get(&(path.clone(),*identity)).map(|v|v.0)};
-                    if let Some(time)=cached {
-                        value["files"][index]["modified"]=json!(time);
-                        value["files"][index]["metadata_state"]=json!("ready");
-                        continue;
-                    }
-                    remaining+=1;
-                    pending.push_back(index);
-                }
-                let publish=|value:&Value| {
-                    let mut state=metadata_state.lock().unwrap();
-                    if state.id!=id {return;}
-                    let files=value["files"].as_array().unwrap();
-                    let ready=files.iter().filter(|f|f["metadata_state"]=="ready").count();
-                    let unavailable=files.iter().filter(|f|f["metadata_state"]=="unavailable").count();
-                    state.preview=Some(value.clone());state.revision+=1;
-                    state.progress=format!("Reading live timestamps · {ready} ready · {} pending · {unavailable} unavailable",files.len()-ready-unavailable);
-                };
-                publish(&value);
-                let mut last=std::time::Instant::now();let mut dirty=false;
-                while remaining>0 {
-                    if metadata_state.lock().unwrap().id!=id {break;}
-                    while in_flight.load(std::sync::atomic::Ordering::Acquire)<2 {
-                        let Some(index)=pending.pop_front() else {break;};
-                    let done=done.clone();let state=Arc::clone(&metadata_state);
-                    let (path,identity)=&jobs[index];
-                    let path=path.clone();let root=root.clone();let identity=*identity;
-                    let slots=Arc::clone(&in_flight);
-                    slots.fetch_add(1,std::sync::atomic::Ordering::AcqRel);
-                    pool.spawn(move || {
-                        let current=state.lock().unwrap().id;
-                        if current!=id {slots.fetch_sub(1,std::sync::atomic::Ordering::Release);return;}
-                        #[cfg(debug_assertions)]
-                        {
-                            let delay_key=if index==0 && std::env::var_os("ZHANDU_VIS_TEST_METADATA_FIRST_DELAY_MS").is_some() {"ZHANDU_VIS_TEST_METADATA_FIRST_DELAY_MS"} else {"ZHANDU_VIS_TEST_METADATA_DELAY_MS"};
-                            if let Ok(delay)=std::env::var(delay_key) && let Ok(ms)=delay.parse::<u64>() {
-                                thread::sleep(std::time::Duration::from_millis(ms.min(5000)));
-                            }
-                        }
-                        let time=data::live_mtime(&root,&path,identity);
-                        let _=done.send((index,time));
-                        slots.fetch_sub(1,std::sync::atomic::Ordering::Release);
-                    });
-                    }
-                    match completions.recv_timeout(std::time::Duration::from_millis(50)) {
-                        Ok((index,time))=> {
-                            remaining-=1;dirty=true;
-                            value["files"][index]["modified"]=json!(time);
-                            value["files"][index]["metadata_state"]=json!(if time.is_some(){"ready"}else{"unavailable"});
-                            if let Some(time)=time {
-                                if cache.len()>=2048 && let Some(key)=cache.iter().min_by_key(|(_,v)|v.1).map(|(k,_)|k.clone()) {cache.remove(&key);}
-                                cache.insert(jobs[index].clone(),(time,std::time::Instant::now()));
-                            }
-                        }
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout)=>{},
-                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)=>break,
-                    }
-                    if dirty && (last.elapsed()>=std::time::Duration::from_millis(250)||remaining==0) {
-                        publish(&value);last=std::time::Instant::now();dirty=false;
-                    }
-                }
-                let mut state=metadata_state.lock().unwrap();
-                if state.id==id {state.result=Some(json!({"data":value}));state.progress="Ready".into();}
-            }
-        })?;
+    let metadata_send = metadata::start(Arc::clone(&state));
+    let metadata_worker = Arc::clone(&metadata_send);
     let send = Arc::new(latest::Latest::<Job>::new());
     let receive = Arc::clone(&send);
     let shared = Arc::clone(&state);
@@ -283,11 +209,38 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     if cancelled() {
                         return Err("Request superseded".into());
                     }
-                    let publish = |value: Value| {
+                    let refreshed = std::cell::Cell::new(false);
+                    let publish = |mut value: Value, plan: Option<metadata::Plan>| {
                         let mut state = shared.lock().unwrap();
-                        if state.id == job.id {
-                            state.preview = Some(value);
-                            state.revision += 1;
+                        if state.id != job.id {
+                            return;
+                        }
+                        if let Some(old) =
+                            state.preview.as_ref().and_then(|v| v["files"].as_array())
+                        {
+                            let known: std::collections::HashMap<_, _> =
+                                old.iter().map(|f| (f["id"].as_i64(), f)).collect();
+                            for file in value["files"].as_array_mut().unwrap() {
+                                if let Some(previous) = known.get(&file["id"].as_i64()) {
+                                    file["modified"] = previous["modified"].clone();
+                                    file["metadata_state"] = previous["metadata_state"].clone();
+                                }
+                            }
+                        }
+                        value["timestamps_enabled"] = json!(state.timestamps_enabled);
+                        state.display_version += 1;
+                        state.preview = Some(value);
+                        state.revision += 1;
+                        state.plan = plan;
+                        if state.timestamps_enabled
+                            && let Some(plan) = state.plan.clone()
+                        {
+                            metadata_worker.replace(metadata::Update {
+                                id: job.id,
+                                version: state.display_version,
+                                plan,
+                                refresh: r.refresh_metadata && !refreshed.replace(true),
+                            });
                         }
                     };
                     if r.refresh || store.as_ref().is_none_or(|s| s.snapshot.id != r.snapshot) {
@@ -300,9 +253,10 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                             &r.metric,
                             &r.kind,
                             &r.owner,
-                            &|value| {
+                            &|value, db, snapshot| {
                                 if r.node == 0 {
-                                    publish(value)
+                                    let plan = data::metadata_plan(db, snapshot, &value).ok();
+                                    publish(value, plan);
                                 }
                             },
                             &cancelled,
@@ -319,36 +273,23 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         return Err("Request superseded".into());
                     }
                     s.filter(&r.kind, &r.owner, &update)?;
-                    update(
-                        if r.metadata {
-                            "Reading live timestamps for at most 512 large files (2 workers)"
-                        } else {
-                            "Preparing bounded visualization"
-                        }
-                        .into(),
-                    );
+                    update("Preparing directory navigation and selected-file paths".into());
                     if cancelled() {
                         return Err("Request superseded".into());
                     }
-                    let value = s.view(r.node, &r.metric, r.files || r.top)?;
+                    let want_metadata = shared.lock().unwrap().timestamps_enabled;
+                    let value = s.view(r.node, &r.metric, r.files || r.top || want_metadata)?;
                     let mut value = if r.top {
                         s.top_view(value, r.node, &r.metric)?
                     } else {
                         value
                     };
-                    if r.metadata {
-                        for file in value["files"].as_array_mut().unwrap() {
-                            file["metadata_state"] = json!("pending");
-                        }
-                        publish(value.clone());
-                        let jobs = s.metadata_jobs(&value)?;
-                        metadata_send.replace((
-                            job.id,
-                            value,
-                            s.snapshot.root_path.clone(),
-                            jobs,
-                            r.refresh_metadata,
-                        ));
+                    let enabled = shared.lock().unwrap().timestamps_enabled;
+                    if enabled {
+                        let plan = data::metadata_plan(&s.db, &s.snapshot, &value)?;
+                        value["timestamps_enabled"] = json!(true);
+                        publish(value, Some(plan));
+                        update("Directory navigation ready".into());
                         return Ok(Value::Null);
                     }
                     Ok(value)
@@ -458,9 +399,67 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     200,
                     "application/json",
                     serde_json::to_vec(
-                        &json!({"id":s.id,"progress":s.progress,"result":s.result,"preview":s.preview,"revision":s.revision}),
+                        &json!({"id":s.id,"progress":s.progress,"result":s.result,"preview":s.preview,"revision":s.revision,"metadata_progress":s.metadata_progress}),
                     )?,
                 )
+            }
+            ("POST", "/api/metadata") => {
+                use std::io::Read;
+                let mut body = Vec::new();
+                let parsed = request
+                    .as_reader()
+                    .take(1025)
+                    .read_to_end(&mut body)
+                    .ok()
+                    .and_then(|_| serde_json::from_slice::<Value>(&body).ok());
+                let mut s = state.lock().unwrap();
+                if body.len() <= 1024
+                    && let Some(body) = parsed
+                    && let Some(enabled) = body["enabled"].as_bool()
+                {
+                    let priority = body["priority"].as_i64();
+                    let valid = priority.is_none_or(|id| {
+                        s.plan
+                            .as_ref()
+                            .is_some_and(|p| p.files.iter().any(|f| f.id == id))
+                    });
+                    if valid {
+                        let was_enabled = s.timestamps_enabled;
+                        s.timestamps_enabled = enabled;
+                        s.priority = priority;
+                        if enabled {
+                            if !was_enabled && let Some(plan) = s.plan.clone() {
+                                metadata_send.replace(metadata::Update {
+                                    id: s.id,
+                                    version: s.display_version,
+                                    plan,
+                                    refresh: false,
+                                });
+                            }
+                        } else {
+                            s.metadata_progress.clear();
+                            if let Some(value) = &s.preview
+                                && value["preview"] != true
+                                && s.result.is_none()
+                            {
+                                s.result = Some(json!({"data":value}));
+                            }
+                        }
+                        (200, "application/json", br#"{"ok":true}"#.to_vec())
+                    } else {
+                        (
+                            400,
+                            "application/json",
+                            br#"{"error":"Priority must refer to a displayed file"}"#.to_vec(),
+                        )
+                    }
+                } else {
+                    (
+                        400,
+                        "application/json",
+                        br#"{"error":"Invalid timestamp request"}"#.to_vec(),
+                    )
+                }
             }
             ("POST", "/api/view") => {
                 let mut body = Vec::new();
@@ -483,6 +482,11 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         s.result = None;
                         s.preview = None;
                         s.revision = 0;
+                        s.display_version += 1;
+                        s.timestamps_enabled = r.metadata;
+                        s.metadata_progress.clear();
+                        s.plan = None;
+                        s.priority = None;
                         send.replace(Job {
                             id: next,
                             request: r,

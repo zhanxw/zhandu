@@ -29,15 +29,28 @@ async function load(refresh=false,refreshMetadata=false){const g=++generation;pe
  const job=await submit;if(g!==generation||!job)return;
  let revision=-1;
  while(g===generation){const s=await api('result');if(g!==generation)return;if(s.id>job.id){throw Error('Another view replaced this request. Select Refresh to reload.');}if(s.id===job.id){
-  status(paused?'Visual updates paused · background processing continues':s.progress);
+  status(paused?'Visual updates paused · background processing continues':s.progress+(s.metadata_progress?' · '+s.metadata_progress:''));
   if(s.preview && s.revision!==revision){revision=s.revision;present(s.preview);}
   if(s.result){activeMetadata=false;if(s.result.error)throw Error(s.result.error);present(s.result.data);if(!paused)status('Saved snapshot · read-only');
-   if((lens==='scatter'&&!request.metadata)||(lens==='hilbert'&&!request.files&&!request.top)){load();}break;
+   if((lens==='scatter'&&!request.metadata&&!data?.timestamps_enabled)||(lens==='hilbert'&&!request.files&&!request.top)){load();}break;
   }
  }await sleep(250);}
  }catch(e){if(g===generation){status(e.message,true);}}finally{if(g===generation)$('chart').style.opacity='1';}}
 function navigate(id){if(id<0 || data?.preview)return;node=id;load();}
-function setLens(key){lens=key;for(const b of $('lenses').children)b.setAttribute('aria-pressed',b.dataset.lens===key);if(activeMetadata&&key!=='scatter'){if(data)render();load();}else if(data && (data.preview || !['scatter','hilbert'].includes(key))){render();}else {if(data)render();load();}}
+function timestampControl(enabled,priority=null){
+ const g=generation;
+ submissions=submissions.catch(()=>{}).then(()=>g===generation?api('metadata',{method:'POST',body:JSON.stringify({enabled,priority})}):null).catch(e=>{if(g===generation)status(e.message,true);});
+}
+function setLens(key){
+ const previous=lens;lens=key;
+ for(const b of $('lenses').children)b.setAttribute('aria-pressed',b.dataset.lens===key);
+ if(data?.preview){
+  render();activeMetadata=key==='scatter';
+  if(previous==='scatter'||key==='scatter')timestampControl(key==='scatter');
+ }else if(activeMetadata&&key!=='scatter'){
+  timestampControl(false);if(data)render();load();
+ }else if(data&&!['scatter','hilbert'].includes(key)){render();}else{if(data)render();load();}
+}
 for(const [key,label] of lenses){const b=document.createElement('button');b.textContent=label;b.dataset.lens=key;b.setAttribute('aria-pressed',key===lens);b.onclick=()=>setLens(key);$('lenses').append(b);}
 $('refresh-times').onclick=()=>load(false,true);
 $('scope').onchange=()=>load();
@@ -46,7 +59,7 @@ function present(value){if(paused){pending=value;return;}data=value;$('chart').s
 $('snapshot').onchange=()=>{node=0;load(true);};$('metric').onchange=()=>load();$('kind').onchange=()=>{$('owner-label').hidden=$('apply').hidden=$('kind').value==='all';$('owner').value='';updateOwners();if($('kind').value==='all')load();};$('apply').onclick=()=>load();$('owner').onkeydown=e=>{if(e.key==='Enter')load();};$('refresh').onclick=async()=>{try{await roots();node=0;await load(true);}catch(e){status(e.message,true);}};
 function updateOwners(){if(!data)return;const list=$('kind').value==='gid'?data.groups:data.users;$('owners').replaceChildren(...list.map(o=>new Option(`${o.id} · ${size(o.bytes)}`,o.id)));}
 function tooltip(event,e){const t=$('tooltip');t.textContent=`${e.path||e.name}\n${size(e[metric()])} · ${e.count.toLocaleString()} entries${e.directory?(data.preview?'\nNavigation available after indexing':'\nClick to explore'):''}${e.metadata_state==='unavailable'?'\nTimestamp unavailable':e.modified==null&&lens==='scatter'?'\nWaiting for timestamp':''}${e.modified!=null?'\nModified (live): '+new Date(e.modified*1000).toLocaleString():''}`;t.hidden=false;t.style.left=Math.min(event.clientX+12,innerWidth-350)+'px';t.style.top=Math.min(event.clientY+12,innerHeight-120)+'px';}
-function marks(selection,access=d=>d.data){selection.attr('class','mark').on('mousemove',(ev,d)=>tooltip(ev,access(d))).on('mouseleave',()=>$('tooltip').hidden=true).on('click',(_,d)=>{const e=access(d);if(e.directory)navigate(e.id);});selection.append('title').text(d=>`${access(d).name}: ${size(access(d)[metric()])}`);return selection;}
+function marks(selection,access=d=>d.data){selection.attr('class','mark').on('mousemove',(ev,d)=>tooltip(ev,access(d))).on('mouseleave',()=>$('tooltip').hidden=true).on('click',(_,d)=>{const e=access(d);if(e.directory)navigate(e.id);else if(lens==='scatter'&&e.modified==null&&e.metadata_state!=='unavailable'){timestampControl(true,e.id);status('Prioritized '+e.name+' · active filesystem calls finish first');}});selection.append('title').text(d=>`${access(d).name}: ${size(access(d)[metric()])}`);return selection;}
 function render(){if(!data)return;$('refresh-times').hidden=lens!=='scatter';if(worker){worker.terminate();worker=null;}$('tooltip').hidden=true;const [,title,description]=lenses.find(l=>l[0]===lens);$('lens-title').textContent=title;$('description').textContent=description;
  $('total').textContent=size(data.tree[metric()]);$('total-label').textContent=`${metric()} in ${data.top?'selected files':'this view'}`;
  $('snapshot-info').textContent=`Saved ${new Date(data.snapshot.saved*1000).toLocaleString()} · ${data.snapshot.errors?`INCOMPLETE: ${data.snapshot.errors} scan errors`:'Completed scan'} · Filter: ${data.filter.kind==='all'?'All owners':(data.filter.kind==='uid'?'User ':'Group ')+data.filter.owner} · Owner IDs are from the cache. Refresh reads the latest saved scan, not live scan progress.`;
@@ -111,9 +124,9 @@ function render(){if(!data)return;$('refresh-times').hidden=lens!=='scatter';if(
   svg.append('text').attr('x',edge+52).attr('y',28).attr('text-anchor','middle').style('font-size','10px').text('or unavailable');
   svg.append('g').attr('class','axis').attr('transform',`translate(0,${H-55})`).call(d3.axisBottom(x).ticks(4).tickFormat(d=>d.toLocaleString()));
   svg.append('g').attr('class','axis size-axis').attr('transform','translate(85,0)').call(d3.axisLeft(y).ticks(5,size));
-  marks(svg.selectAll('circle').data(files).join('circle').attr('data-state',e=>e.modified!=null?'ready':e.metadata_state==='unavailable'?'unavailable':'pending').attr('cx',e=>e.modified!=null?x(Math.max(0,(now-e.modified)/86400)):edge+25+(Math.abs(e.id)%5)*13).attr('cy',e=>y(e[metric()])).attr('r',4).attr('fill',e=>e.modified!=null?color(e):e.metadata_state==='unavailable'?'#ffb0a1':'#a3b7b3').attr('opacity',.8),e=>e);
+  marks(svg.selectAll('circle').data(files).join('circle').attr('data-file-id',e=>e.id).attr('data-state',e=>e.modified!=null?'ready':e.metadata_state==='unavailable'?'unavailable':'pending').attr('cx',e=>e.modified!=null?x(Math.max(0,(now-e.modified)/86400)):edge+25+(Math.abs(e.id)%5)*13).attr('cy',e=>y(e[metric()])).attr('r',4).attr('fill',e=>e.modified!=null?color(e):e.metadata_state==='unavailable'?'#ffb0a1':'#a3b7b3').attr('opacity',.8),e=>e);
   svg.append('text').attr('x',(85+edge)/2).attr('y',H-10).attr('text-anchor','middle').text('Days since modification');
-  $('coverage').textContent=`${points.length} ready · ${pending.length} pending · ${unavailable.length} unavailable. All ${files.length} cached file sizes are shown. Gray points await timestamps; pink points have unavailable ages. The right-hand area has no age coordinate. Timestamps may be reused for 60 s; Refresh timestamps checks again. ${data.preview?'Import preview; timestamps start after indexing. ':''}${fileCoverage()}`;
+  $('coverage').textContent=`${points.length} ready · ${pending.length} pending · ${unavailable.length} unavailable. All ${files.length} cached file sizes are shown. Gray points await timestamps; pink points have unavailable ages. Click a pending point to prioritize it. The right-hand area has no age coordinate. Timestamps may be reused for 60 s; Refresh timestamps checks again. ${data.preview?'Import preview; timestamps load while indexing continues. ':''}${fileCoverage()}`;
  }else if(lens==='hilbert'){
   const entries=[...data.files].sort((a,b)=>a.name.localeCompare(b.name));const represented=entries.reduce((s,e)=>s+e[metric()],0),rest=Math.max(0,root.value-represented);
   if(rest)entries.push({id:-1,name:'Other files / directory overhead',allocated:metric()==='allocated'?rest:0,apparent:metric()==='apparent'?rest:0,count:0,directory:false});

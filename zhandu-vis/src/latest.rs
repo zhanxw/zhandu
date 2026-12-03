@@ -30,6 +30,9 @@ impl<T> Latest<T> {
             s = self.ready.wait(s).unwrap();
         }
     }
+    pub fn try_recv(&self) -> Option<T> {
+        self.state.lock().unwrap().0.take()
+    }
     pub fn close(&self) {
         let mut s = self.state.lock().unwrap();
         s.0 = None;

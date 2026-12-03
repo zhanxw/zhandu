@@ -6,7 +6,7 @@ A separate, read-only browser companion for zhandu. Eight lenses explore saved d
 
 [Watch the 14-second introduction](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-intro.mp4). Synthetic sample data; file sizes are illustrative.
 
-[GitHub release and binaries](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.2) · [crates.io](https://crates.io/crates/zhandu-vis)
+[GitHub release and binaries](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.3) · [crates.io](https://crates.io/crates/zhandu-vis)
 
 ## Install and run
 
@@ -40,7 +40,7 @@ $env:ZHANDU_VIS_VERSION='v0.1.0'; irm https://raw.githubusercontent.com/zhanxw/z
 
 Unset `ZHANDU_VIS_VERSION` before upgrading to the latest (`unset ZHANDU_VIS_VERSION` in a Unix shell; `Remove-Item Env:ZHANDU_VIS_VERSION` in PowerShell). Full tags such as `zhandu-vis-v0.1.0` are also accepted. Latest-version discovery uses the GitHub API; if it is rate-limited, retry later or pin a known version.
 
-Prebuilt targets: Linux x64 (glibc 2.35+) and ARM64 (glibc 2.39+), macOS Intel and Apple Silicon, and Windows x64. Alpine/musl and other Windows architectures need a source build. You can also [download an archive manually](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.2). The terminal program and companion have separate installers and upgrade independently.
+Prebuilt targets: Linux x64 (glibc 2.35+) and ARM64 (glibc 2.39+), macOS Intel and Apple Silicon, and Windows x64. Alpine/musl and other Windows architectures need a source build. You can also [download an archive manually](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.3). The terminal program and companion have separate installers and upgrade independently.
 
 Alternatively, install or upgrade with Rust 1.89+:
 
@@ -124,10 +124,10 @@ The page displays the largest 512 regular files **found so far** after the first
 - Hierarchy previews retain up to three ancestor directory levels for each selected file. Deeper paths are folded into leaf labels. The top-file hierarchy has at most 2,049 nodes; Voronoi and Sankey still group it to their smaller drawing budgets.
 - **Pause visual updates** freezes the display while background work continues. **Resume** displays the newest available result. Lens controls work during import; directory navigation becomes available after indexing.
 - After import and indexing, rankings cover the entire selected scope. Navigating into a directory recomputes its largest 512 files. **All entries (grouped)** restores full cached directory totals and the original bounded hierarchy; during a new import it also shows a clearly labeled top-file preview first.
-- Scatter immediately plots every selected cached size in an **Age pending / unavailable** area, outside the age axis. Its size axis uses all selected sizes and stays stable as ages arrive. A separate coordinator collects each completed lookup independently from two filesystem workers and publishes updates roughly every 250 ms; one slow file does not hold back completed lookups. It cannot block ordinary view queries. Superseded timestamp work is skipped between filesystem calls; an already-blocked filesystem call cannot be forcibly cancelled. One waiting metadata job is retained; newer requests replace obsolete pending work. Switching away from scatter immediately requests cached-size results and ignores late timestamp updates.
+- Scatter immediately plots every selected cached size in an **Age pending / unavailable** area, outside the age axis. Its size axis uses all selected sizes and stays stable as ages arrive. The displayed preview files are queued immediately, while import/indexing and navigation preparation continue. Selecting scatter on an existing preview enables timestamps without restarting import. A separate coordinator collects each completed lookup independently from two filesystem workers and publishes updates roughly every 250 ms; one slow file does not hold back completed lookups. It cannot block ordinary view queries. Superseded timestamp work is skipped between filesystem calls; an already-blocked filesystem call cannot be forcibly cancelled. One waiting metadata job is retained; newer requests replace obsolete pending work. Switching away from scatter immediately requests cached-size results and ignores late timestamp updates.
 - Replacing a request cancels an obsolete import between batches. Private indexing/aggregation already in progress may still finish before the next request runs. Tabs still share one current result; this is not multi-session isolation.
 
-Timestamp progress shows **ready / pending / unavailable** counts. Successful timestamps are reused for up to 60 seconds in a bounded, 2,048-entry session cache keyed by path and cached file identity. **Refresh timestamps** bypasses that cache; unavailable results are retried on the next request. Cached timestamps can be stale until expiry or explicit refresh. No timestamps are written to zhandu’s source database.
+The status line separates import/indexing progress from timestamp **ready / queued / reading / unavailable** counts. Workers read only the displayed selected files, largest first after applying the current metric and owner filter. Click a pending point to move it to the front of the waiting queue; active filesystem calls finish normally. As previews change, obsolete waiting entries are dropped, completed results for retained files are reused, and concurrency stays bounded to two calls across updates. The chart separately reports ready/pending/unavailable totals. Successful timestamps are reused for up to 60 seconds in a bounded, 2,048-entry session cache keyed by path and cached file identity. **Refresh timestamps** bypasses that cache; unavailable results are retried on the next request. Cached timestamps can be stale until expiry or explicit refresh. No timestamps are written to zhandu’s source database.
 
 The hierarchy table lists selected directory/file totals; scatter and Hilbert list the selected files individually. Progress is provisional until validation/indexing completes; any import failure remains visible as an error.
 
@@ -180,6 +180,7 @@ node zhandu-vis/web/progressive-test.mjs
 cargo build --locked --manifest-path zhandu-vis/Cargo.toml
 VIS_BINARY="$PWD/zhandu-vis/target/debug/zhandu-vis" node zhandu-vis/web/responsiveness-test.mjs
 VIS_BINARY="$PWD/zhandu-vis/target/debug/zhandu-vis" node zhandu-vis/web/scatter-test.mjs
+VIS_BINARY="$PWD/zhandu-vis/target/debug/zhandu-vis" node zhandu-vis/web/preview-timestamps-test.mjs
 python3 zhandu-vis/scripts/test_progressive.py zhandu-vis/target/release/zhandu-vis
 python3 zhandu-vis/scripts/test_network.py zhandu-vis/target/release/zhandu-vis
 python3 zhandu-vis/scripts/benchmark.py zhandu-vis/target/release/zhandu-vis --files 1000000
