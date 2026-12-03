@@ -69,8 +69,16 @@ def invoke(args, env, memory=False):
         if memory and os.name == "nt":
             env["ZHANDU_BENCH_MEMORY"] = str(memory_file)
         start = time.perf_counter()
-        child = subprocess.Popen([str(a) for a in args], stdout=output, env=env)
-        if memory and os.name != "nt":
+        invocation = [str(a) for a in args]
+        if memory and platform.system() == "Linux":
+            # A forked Python launcher can set a floor on wait4's lifetime peak.
+            # GNU time forks from a small native process before exec'ing zhandu.
+            invocation = ["/usr/bin/time", "-f", "%M", "-o", str(memory_file), *invocation]
+        child = subprocess.Popen(invocation, stdout=output, env=env)
+        if memory and platform.system() == "Linux":
+            child.wait()
+            peak = int(memory_file.read_text()) * 1024
+        elif memory and os.name != "nt":
             _, status, usage = os.wait4(child.pid, 0)
             child.returncode = os.waitstatus_to_exitcode(status)
             peak = usage.ru_maxrss * (1 if platform.system() == "Darwin" else 1024)
@@ -202,7 +210,7 @@ def main():
                   "run_url": f"https://github.com/{os.getenv('GITHUB_REPOSITORY')}/actions/runs/{os.getenv('GITHUB_RUN_ID')}",
                   "revisions": {v: {k: b[k] for k in ("revision", "sha256")} for v,b in binaries.items()},
                   "method": "warm filesystem cache; randomized seven-run timing order (or --repeats); three separate peak-memory runs; explicit 1/4/8 workers; no automatic-worker comparison",
-                  "memory_metric": "kernel PeakWorkingSetSize queried inside process before exit" if os.name == "nt" else "wait4 ru_maxrss converted to bytes",
+                  "memory_metric": "kernel PeakWorkingSetSize queried inside process before exit" if os.name == "nt" else "GNU time %M (child peak RSS), converted from KiB to bytes",
                   "live_scope": "scanner + consumer + final tree; cached includes indexing, excludes SQLite and terminal rendering; lifetime memory also includes initial reference scan",
                   "layouts": []}
         for layout in ("wide", "siblings", "nested"):
@@ -215,10 +223,10 @@ def main():
                 b,a = (layout["runs"][f"{v}/{mode}"] for v in ("before", "after"))
                 lines.append(f"| {layout['layout']} {mode} | {b['median_seconds']*1000:.1f} | {a['median_seconds']*1000:.1f} | {b['median_seconds']/a['median_seconds']:.2f}× | {b['median_peak_bytes']/2**20:.2f} | {a['median_peak_bytes']/2**20:.2f} |")
         summary = "\n".join(lines) + "\n"
-        (args.output / "summary.md").write_text(summary)
+        (args.output / "summary.md").write_text(summary, encoding="utf-8")
         print(summary)
         if os.getenv("GITHUB_STEP_SUMMARY"):
-            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
                 f.write(summary)
 
 
