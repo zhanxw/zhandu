@@ -1,0 +1,58 @@
+import {chromium} from '@playwright/test';
+import {spawn,execFileSync} from 'node:child_process';
+import {mkdtempSync,rmSync,realpathSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import assert from 'node:assert/strict';
+const dir=path.dirname(fileURLToPath(import.meta.url)),temp=mkdtempSync(path.join(tmpdir(),'vis-progressive-browser-'));
+const binary=process.env.VIS_BINARY||path.join(dir,'../target/release/zhandu-vis'+(process.platform==='win32'?'.exe':''));
+const db=path.join(temp,'fixture.sqlite3');
+execFileSync(process.env.PYTHON||'python3',[path.join(dir,'../scripts/fixture.py'),db,'--files','32','--directories','8','--live']);
+const server=spawn(binary,['--database',db,'--no-open'],{env:{...process.env,ZHANDU_VIS_TEST_METADATA_DELAY_MS:'100',ZHANDU_VIS_TEST_METADATA_FIRST_DELAY_MS:'5000'}});let browser;
+try {
+ const url=await new Promise((resolve,reject)=>{let text='';server.stdout.on('data',chunk=>{text+=chunk;const match=text.match(/http:\/\/[^\s]+/);if(match)resolve(match[0]);});server.on('error',reject);server.on('exit',code=>reject(Error('Server exited '+code)));});
+ browser=await chromium.launch({headless:true,...(process.env.VIS_BROWSER?{executablePath:process.env.VIS_BROWSER}:{})});
+ const page=await browser.newPage(),errors=[];let views=0;
+ page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(r.url().endsWith('/api/view'))views++;});
+ await page.goto(url);
+ await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Saved snapshot'));
+ const origin=new URL(url).origin,token=new URL(url).hash.slice(1);
+ const initial=await (await fetch(origin+'/api/result',{headers:{Authorization:'Bearer '+token}})).json();
+ const missing=initial.result.data.files.at(-1).path;
+ assert.ok(missing.startsWith(path.join(realpathSync(temp),'fixture-root')));rmSync(missing);
+ const start=Date.now();
+ const immediate=await page.evaluate(()=>{document.querySelector('[data-lens="scatter"]').click();return document.querySelectorAll('#chart circle[data-state="pending"]').length;});
+ assert.equal(immediate,32,'cached sizes were not rendered in the click handler');
+ assert.ok(Date.now()-start<1500,'known sizes waited for metadata');
+ assert.ok((await page.locator('.size-axis').textContent()).match(/KiB|MiB|GiB/),'axis ignored cached file sizes');
+ const yBefore=await page.locator('#chart circle').evaluateAll(es=>es.map(e=>e.getAttribute('cy')));
+ await page.waitForFunction(()=>document.querySelectorAll('#chart circle[data-state="ready"]').length>=3,null,{timeout:2000});
+ assert.ok(Date.now()-start<4000,'fast files waited for the slow file');
+ assert.ok(await page.locator('#chart circle[data-state="pending"]').count());
+ assert.equal(await page.locator('#chart circle').count(),32,'pending sizes disappeared');
+ const yAfter=await page.locator('#chart circle').evaluateAll(es=>es.map(e=>e.getAttribute('cy')));
+ assert.deepEqual(yAfter,yBefore,'size axis moved while ages loaded');
+ await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Saved snapshot'),null,{timeout:15000});
+ assert.equal(await page.locator('#chart circle[data-state="ready"]').count(),31);
+ assert.equal(await page.locator('#chart circle[data-state="unavailable"]').count(),1);
+ assert.match(await page.locator('#coverage').textContent(),/31 ready · 0 pending · 1 unavailable/);
+ if(process.env.VIS_SCREENSHOTS)await page.screenshot({path:path.join(process.env.VIS_SCREENSHOTS,'scatter-complete.png'),fullPage:true});
+ await page.click('[data-lens="treemap"]');
+ const revisit=Date.now();await page.click('[data-lens="scatter"]');
+ await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Saved snapshot'),null,{timeout:1500});
+ assert.ok(Date.now()-revisit<1500,'revisit did not reuse timestamps');
+ await page.click('#refresh-times');
+ await page.waitForFunction(()=>document.querySelectorAll('#chart circle[data-state="pending"]').length>20,null,{timeout:1500});
+ await page.waitForTimeout(600);
+ assert.ok(await page.locator('#chart circle[data-state="pending"]').count(),'explicit refresh reused cached timestamps');
+ if(process.env.VIS_SCREENSHOTS)await page.screenshot({path:path.join(process.env.VIS_SCREENSHOTS,'scatter-pending.png'),fullPage:true});
+ await page.click('[data-lens="sankey"]');
+ await page.waitForFunction(()=>document.querySelector('#lens-title').textContent==='Sankey'&&document.querySelector('#status').textContent.includes('Saved snapshot'),null,{timeout:1500});
+ assert.deepEqual(errors,[]);
+ console.log('PASS: immediate cached-size marks/axis, per-file updates despite a slow first file, stable size axis, unavailable counts, cached revisits, explicit refresh, lens switching');
+} finally {
+ if(browser)await browser.close();
+ if(server.exitCode===null){const ended=new Promise(resolve=>server.once('exit',resolve));server.kill('SIGINT');await ended;}
+ rmSync(temp,{recursive:true,force:true});
+}

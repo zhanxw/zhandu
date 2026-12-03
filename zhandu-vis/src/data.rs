@@ -516,17 +516,16 @@ pub fn live_mtime(root: &Path, path: &Path, identity: (i64, i64)) -> Option<u64>
     {
         return None;
     }
+    let mut file_metadata = None;
     for part in rel.components() {
         check.push(part);
-        if std::fs::symlink_metadata(&check)
-            .ok()?
-            .file_type()
-            .is_symlink()
-        {
+        let metadata = std::fs::symlink_metadata(&check).ok()?;
+        if metadata.file_type().is_symlink() {
             return None;
         }
+        file_metadata = Some(metadata);
     }
-    let meta = std::fs::symlink_metadata(path).ok()?;
+    let meta = file_metadata?;
     if !meta.is_file() {
         return None;
     }

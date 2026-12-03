@@ -2,7 +2,6 @@ mod data;
 mod latest;
 mod preview;
 use clap::Parser;
-use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -47,6 +46,8 @@ struct ViewRequest {
     files: bool,
     #[serde(default)]
     metadata: bool,
+    #[serde(default)]
+    refresh_metadata: bool,
     #[serde(default)]
     refresh: bool,
     #[serde(default)]
@@ -176,7 +177,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let worker_interrupts = Arc::clone(&interrupts);
     // Metadata enrichment never occupies the import/query worker. One active
     // job plus one queued job bounds filesystem concurrency and retained data.
-    type MetadataJob = (u64, Value, PathBuf, Vec<(PathBuf, (i64, i64))>);
+    type MetadataJob = (u64, Value, PathBuf, Vec<(PathBuf, (i64, i64))>, bool);
     let metadata_send = Arc::new(latest::Latest::<MetadataJob>::new());
     let metadata_receive = Arc::clone(&metadata_send);
     let metadata_state = Arc::clone(&state);
@@ -187,53 +188,78 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .num_threads(2)
                 .build()
                 .unwrap();
-            while let Some((id, mut value, root, jobs)) = metadata_receive.recv() {
-                for (chunk_index, chunk) in jobs.chunks(16).enumerate() {
-                    if metadata_state.lock().unwrap().id != id {
-                        break;
+            let in_flight=Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let mut cache = std::collections::HashMap::<(PathBuf,(i64,i64)),(u64,std::time::Instant)>::new();
+            while let Some((id, mut value, root, jobs, refresh)) = metadata_receive.recv() {
+                if metadata_state.lock().unwrap().id != id {continue;}
+                cache.retain(|_,(_,time)| time.elapsed()<std::time::Duration::from_secs(60));
+                let (done, completions)=std::sync::mpsc::channel();
+                let mut remaining=0;
+                let mut pending=std::collections::VecDeque::new();
+                for (index,(path,identity)) in jobs.iter().enumerate() {
+                    let cached=if refresh {None} else {cache.get(&(path.clone(),*identity)).map(|v|v.0)};
+                    if let Some(time)=cached {
+                        value["files"][index]["modified"]=json!(time);
+                        value["files"][index]["metadata_state"]=json!("ready");
+                        continue;
                     }
-                    let times: Vec<_> = pool.install(|| {
-                        chunk
-                            .par_iter()
-                            .map(|(path, identity)| {
-                                let current_id = metadata_state.lock().unwrap().id;
-                                if current_id != id {
-                                    None
-                                } else {
-                                    #[cfg(debug_assertions)]
-                                    if let Ok(delay) =
-                                        std::env::var("ZHANDU_VIS_TEST_METADATA_DELAY_MS")
-                                        && let Ok(ms) = delay.parse::<u64>()
-                                    {
-                                        thread::sleep(std::time::Duration::from_millis(
-                                            ms.min(2000),
-                                        ));
-                                    }
-                                    data::live_mtime(&root, path, *identity)
-                                }
-                            })
-                            .collect()
+                    remaining+=1;
+                    pending.push_back(index);
+                }
+                let publish=|value:&Value| {
+                    let mut state=metadata_state.lock().unwrap();
+                    if state.id!=id {return;}
+                    let files=value["files"].as_array().unwrap();
+                    let ready=files.iter().filter(|f|f["metadata_state"]=="ready").count();
+                    let unavailable=files.iter().filter(|f|f["metadata_state"]=="unavailable").count();
+                    state.preview=Some(value.clone());state.revision+=1;
+                    state.progress=format!("Reading live timestamps · {ready} ready · {} pending · {unavailable} unavailable",files.len()-ready-unavailable);
+                };
+                publish(&value);
+                let mut last=std::time::Instant::now();let mut dirty=false;
+                while remaining>0 {
+                    if metadata_state.lock().unwrap().id!=id {break;}
+                    while in_flight.load(std::sync::atomic::Ordering::Acquire)<2 {
+                        let Some(index)=pending.pop_front() else {break;};
+                    let done=done.clone();let state=Arc::clone(&metadata_state);
+                    let (path,identity)=&jobs[index];
+                    let path=path.clone();let root=root.clone();let identity=*identity;
+                    let slots=Arc::clone(&in_flight);
+                    slots.fetch_add(1,std::sync::atomic::Ordering::AcqRel);
+                    pool.spawn(move || {
+                        let current=state.lock().unwrap().id;
+                        if current!=id {slots.fetch_sub(1,std::sync::atomic::Ordering::Release);return;}
+                        #[cfg(debug_assertions)]
+                        {
+                            let delay_key=if index==0 && std::env::var_os("ZHANDU_VIS_TEST_METADATA_FIRST_DELAY_MS").is_some() {"ZHANDU_VIS_TEST_METADATA_FIRST_DELAY_MS"} else {"ZHANDU_VIS_TEST_METADATA_DELAY_MS"};
+                            if let Ok(delay)=std::env::var(delay_key) && let Ok(ms)=delay.parse::<u64>() {
+                                thread::sleep(std::time::Duration::from_millis(ms.min(5000)));
+                            }
+                        }
+                        let time=data::live_mtime(&root,&path,identity);
+                        let _=done.send((index,time));
+                        slots.fetch_sub(1,std::sync::atomic::Ordering::Release);
                     });
-                    for (i, t) in times.into_iter().enumerate() {
-                        value["files"][chunk_index * 16 + i]["modified"] = json!(t);
                     }
-                    let mut state = metadata_state.lock().unwrap();
-                    if state.id != id {
-                        break;
+                    match completions.recv_timeout(std::time::Duration::from_millis(50)) {
+                        Ok((index,time))=> {
+                            remaining-=1;dirty=true;
+                            value["files"][index]["modified"]=json!(time);
+                            value["files"][index]["metadata_state"]=json!(if time.is_some(){"ready"}else{"unavailable"});
+                            if let Some(time)=time {
+                                if cache.len()>=2048 && let Some(key)=cache.iter().min_by_key(|(_,v)|v.1).map(|(k,_)|k.clone()) {cache.remove(&key);}
+                                cache.insert(jobs[index].clone(),(time,std::time::Instant::now()));
+                            }
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout)=>{},
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected)=>break,
                     }
-                    state.preview = Some(value.clone());
-                    state.revision += 1;
-                    state.progress = format!(
-                        "Reading live timestamps · {} / {}",
-                        ((chunk_index + 1) * 16).min(jobs.len()),
-                        jobs.len()
-                    );
+                    if dirty && (last.elapsed()>=std::time::Duration::from_millis(250)||remaining==0) {
+                        publish(&value);last=std::time::Instant::now();dirty=false;
+                    }
                 }
-                let mut state = metadata_state.lock().unwrap();
-                if state.id == id {
-                    state.result = Some(json!({"data":value}));
-                    state.progress = "Ready".into();
-                }
+                let mut state=metadata_state.lock().unwrap();
+                if state.id==id {state.result=Some(json!({"data":value}));state.progress="Ready".into();}
             }
         })?;
     let send = Arc::new(latest::Latest::<Job>::new());
@@ -305,15 +331,24 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         return Err("Request superseded".into());
                     }
                     let value = s.view(r.node, &r.metric, r.files || r.top)?;
-                    let value = if r.top {
+                    let mut value = if r.top {
                         s.top_view(value, r.node, &r.metric)?
                     } else {
                         value
                     };
                     if r.metadata {
+                        for file in value["files"].as_array_mut().unwrap() {
+                            file["metadata_state"] = json!("pending");
+                        }
                         publish(value.clone());
                         let jobs = s.metadata_jobs(&value)?;
-                        metadata_send.replace((job.id, value, s.snapshot.root_path.clone(), jobs));
+                        metadata_send.replace((
+                            job.id,
+                            value,
+                            s.snapshot.root_path.clone(),
+                            jobs,
+                            r.refresh_metadata,
+                        ));
                         return Ok(Value::Null);
                     }
                     Ok(value)

@@ -20,8 +20,8 @@ function status(text,error=false){$('status').textContent=text;$('status').class
 async function api(path,options={}){const r=await fetch('/api/'+path,{...options,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});const j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j;}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function roots(){const snapshots=await api('snapshots');const previous=$('snapshot').value;$('snapshot').replaceChildren();for(const s of snapshots){const o=new Option(`${s.root} · ${new Date(s.saved*1000).toLocaleString()}${s.errors?' · incomplete':''}`,s.id);$('snapshot').add(o);}if([...$('snapshot').options].some(o=>o.value===previous))$('snapshot').value=previous;if(!snapshots.length)throw Error('No saved scans. Run zhandu, finish a scan, then reopen this viewer.');}
-async function load(refresh=false){const g=++generation;pending=null;status('Loading view…');$('chart').style.opacity='.45';try {
- const request={snapshot:Number($('snapshot').value),node,kind:$('kind').value,owner:$('owner').value.trim(),metric:metric(),files:['scatter','hilbert'].includes(lens),metadata:lens==='scatter',refresh,top:$('scope').value==='top'};
+async function load(refresh=false,refreshMetadata=false){const g=++generation;pending=null;status('Loading view…');$('chart').style.opacity='.45';try {
+ const request={snapshot:Number($('snapshot').value),node,kind:$('kind').value,owner:$('owner').value.trim(),metric:metric(),files:['scatter','hilbert'].includes(lens),metadata:lens==='scatter',refresh_metadata:refreshMetadata,refresh,top:$('scope').value==='top'};
  activeMetadata=request.metadata;
  // Serialize submissions so a late HTTP request cannot supersede a newer click.
  const submit=submissions.catch(()=>{}).then(()=>g===generation?api('view',{method:'POST',body:JSON.stringify(request)}):null);
@@ -37,16 +37,17 @@ async function load(refresh=false){const g=++generation;pending=null;status('Loa
  }await sleep(250);}
  }catch(e){if(g===generation){status(e.message,true);}}finally{if(g===generation)$('chart').style.opacity='1';}}
 function navigate(id){if(id<0 || data?.preview)return;node=id;load();}
-function setLens(key){lens=key;for(const b of $('lenses').children)b.setAttribute('aria-pressed',b.dataset.lens===key);if(activeMetadata&&key!=='scatter'){if(data)render();load();}else if(data && (data.preview || !['scatter','hilbert'].includes(key))){render();}else load();}
+function setLens(key){lens=key;for(const b of $('lenses').children)b.setAttribute('aria-pressed',b.dataset.lens===key);if(activeMetadata&&key!=='scatter'){if(data)render();load();}else if(data && (data.preview || !['scatter','hilbert'].includes(key))){render();}else {if(data)render();load();}}
 for(const [key,label] of lenses){const b=document.createElement('button');b.textContent=label;b.dataset.lens=key;b.setAttribute('aria-pressed',key===lens);b.onclick=()=>setLens(key);$('lenses').append(b);}
+$('refresh-times').onclick=()=>load(false,true);
 $('scope').onchange=()=>load();
 $('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume visual updates':'Pause visual updates';$('pause').setAttribute('aria-pressed',paused);if(!paused&&pending){data=pending;pending=null;render();status(data.preview?'Preview · background processing continues':'Saved snapshot · read-only');}};
 function present(value){if(paused){pending=value;return;}data=value;$('chart').style.opacity='1';render();}
 $('snapshot').onchange=()=>{node=0;load(true);};$('metric').onchange=()=>load();$('kind').onchange=()=>{$('owner-label').hidden=$('apply').hidden=$('kind').value==='all';$('owner').value='';updateOwners();if($('kind').value==='all')load();};$('apply').onclick=()=>load();$('owner').onkeydown=e=>{if(e.key==='Enter')load();};$('refresh').onclick=async()=>{try{await roots();node=0;await load(true);}catch(e){status(e.message,true);}};
 function updateOwners(){if(!data)return;const list=$('kind').value==='gid'?data.groups:data.users;$('owners').replaceChildren(...list.map(o=>new Option(`${o.id} · ${size(o.bytes)}`,o.id)));}
-function tooltip(event,e){const t=$('tooltip');t.textContent=`${e.path||e.name}\n${size(e[metric()])} · ${e.count.toLocaleString()} entries${e.directory?(data.preview?'\nNavigation available after indexing':'\nClick to explore'):''}${e.modified!=null?'\nModified (live): '+new Date(e.modified*1000).toLocaleString():''}`;t.hidden=false;t.style.left=Math.min(event.clientX+12,innerWidth-350)+'px';t.style.top=Math.min(event.clientY+12,innerHeight-120)+'px';}
+function tooltip(event,e){const t=$('tooltip');t.textContent=`${e.path||e.name}\n${size(e[metric()])} · ${e.count.toLocaleString()} entries${e.directory?(data.preview?'\nNavigation available after indexing':'\nClick to explore'):''}${e.metadata_state==='unavailable'?'\nTimestamp unavailable':e.modified==null&&lens==='scatter'?'\nWaiting for timestamp':''}${e.modified!=null?'\nModified (live): '+new Date(e.modified*1000).toLocaleString():''}`;t.hidden=false;t.style.left=Math.min(event.clientX+12,innerWidth-350)+'px';t.style.top=Math.min(event.clientY+12,innerHeight-120)+'px';}
 function marks(selection,access=d=>d.data){selection.attr('class','mark').on('mousemove',(ev,d)=>tooltip(ev,access(d))).on('mouseleave',()=>$('tooltip').hidden=true).on('click',(_,d)=>{const e=access(d);if(e.directory)navigate(e.id);});selection.append('title').text(d=>`${access(d).name}: ${size(access(d)[metric()])}`);return selection;}
-function render(){if(!data)return;if(worker){worker.terminate();worker=null;}$('tooltip').hidden=true;const [,title,description]=lenses.find(l=>l[0]===lens);$('lens-title').textContent=title;$('description').textContent=description;
+function render(){if(!data)return;$('refresh-times').hidden=lens!=='scatter';if(worker){worker.terminate();worker=null;}$('tooltip').hidden=true;const [,title,description]=lenses.find(l=>l[0]===lens);$('lens-title').textContent=title;$('description').textContent=description;
  $('total').textContent=size(data.tree[metric()]);$('total-label').textContent=`${metric()} in ${data.top?'selected files':'this view'}`;
  $('snapshot-info').textContent=`Saved ${new Date(data.snapshot.saved*1000).toLocaleString()} · ${data.snapshot.errors?`INCOMPLETE: ${data.snapshot.errors} scan errors`:'Completed scan'} · Filter: ${data.filter.kind==='all'?'All owners':(data.filter.kind==='uid'?'User ':'Group ')+data.filter.owner} · Owner IDs are from the cache. Refresh reads the latest saved scan, not live scan progress.`;
  if(data.preview)$('snapshot-info').textContent+=` Preview · ${data.processed.toLocaleString()} entries processed · ${data.selection_complete?'largest-file selection complete; preparing full exploration':'largest files found so far; selection may change'}. Directory navigation becomes available when indexing finishes.`;
@@ -97,13 +98,22 @@ function render(){if(!data)return;if(worker){worker.terminate();worker=null;}$('
   marks(svg.append('g').selectAll('rect').data(graph.nodes).join('rect').attr('x',d=>d.x0).attr('y',d=>d.y0).attr('width',d=>d.x1-d.x0).attr('height',d=>Math.max(1,d.y1-d.y0)).attr('fill',d=>color(d.entry)),d=>d.entry);
   svg.append('g').selectAll('text').data(graph.nodes.filter(n=>n.y1-n.y0>17)).join('text').attr('x',d=>d.x0<W/2?d.x1+6:d.x0-6).attr('y',d=>(d.y0+d.y1)/2+4).attr('text-anchor',d=>d.x0<W/2?'start':'end').text(d=>short(d.entry.name,22));
  }else if(lens==='scatter'){
-  const points=data.files.filter(e=>e.modified!=null),now=Date.now()/1000;
-  const x=d3.scaleSymlog().domain([0,Math.max(1,d3.max(points,e=>Math.max(0,(now-e.modified)/86400))||1)]).range([85,W-25]);
-  const y=d3.scaleLog().domain([Math.max(1,d3.min(points,e=>e[metric()])||1),Math.max(2,d3.max(points,e=>e[metric()])||2)]).nice().range([H-55,20]);
-  svg.append('g').attr('class','axis').attr('transform',`translate(0,${H-55})`).call(d3.axisBottom(x).ticks(6).tickFormat(d=>d.toLocaleString()));svg.append('g').attr('class','axis').attr('transform','translate(85,0)').call(d3.axisLeft(y).ticks(5,size));
-  marks(svg.selectAll('circle').data(points).join('circle').attr('cx',e=>x(Math.max(0,(now-e.modified)/86400))).attr('cy',e=>y(e[metric()])).attr('r',5).attr('fill',color).attr('opacity',.85),e=>e);
-  svg.append('text').attr('x',W/2).attr('y',H-10).attr('text-anchor','middle').text('Days since modification (compressed scale)');
-  $('coverage').textContent=`${data.preview?'Preview: timestamps will load after indexing. ':''}${points.length} of ${data.files.length} selected large files have readable live timestamps. Sizes are from the saved scan. Missing, replaced, or inaccessible files are omitted. ${fileCoverage()}`;
+  const files=data.files;
+  if(!files.length){svg.append('text').attr('x',20).attr('y',40).text(data.preview?'Reading cached file sizes…':'No positive-size regular files in this view.');$('coverage').textContent=fileCoverage();return;}
+  const points=files.filter(e=>e.modified!=null),now=Date.now()/1000;
+  const pending=files.filter(e=>e.modified==null&&e.metadata_state!=='unavailable'),unavailable=files.filter(e=>e.metadata_state==='unavailable');
+  const edge=W-105;
+  const x=d3.scaleSymlog().domain([0,Math.max(1,d3.max(points,e=>Math.max(0,(now-e.modified)/86400))||1)]).range([85,edge]);
+  const low=Math.max(1,d3.min(files,e=>e[metric()])||1),high=Math.max(low*1.1,d3.max(files,e=>e[metric()])||2);
+  const y=d3.scaleLog().domain([low,high]).nice().range([H-55,35]);
+  svg.append('rect').attr('x',edge+10).attr('y',20).attr('width',85).attr('height',H-75).attr('fill','#23302e');
+  svg.append('text').attr('x',edge+52).attr('y',14).attr('text-anchor','middle').text('Age pending');
+  svg.append('text').attr('x',edge+52).attr('y',28).attr('text-anchor','middle').style('font-size','10px').text('or unavailable');
+  svg.append('g').attr('class','axis').attr('transform',`translate(0,${H-55})`).call(d3.axisBottom(x).ticks(4).tickFormat(d=>d.toLocaleString()));
+  svg.append('g').attr('class','axis size-axis').attr('transform','translate(85,0)').call(d3.axisLeft(y).ticks(5,size));
+  marks(svg.selectAll('circle').data(files).join('circle').attr('data-state',e=>e.modified!=null?'ready':e.metadata_state==='unavailable'?'unavailable':'pending').attr('cx',e=>e.modified!=null?x(Math.max(0,(now-e.modified)/86400)):edge+25+(Math.abs(e.id)%5)*13).attr('cy',e=>y(e[metric()])).attr('r',4).attr('fill',e=>e.modified!=null?color(e):e.metadata_state==='unavailable'?'#ffb0a1':'#a3b7b3').attr('opacity',.8),e=>e);
+  svg.append('text').attr('x',(85+edge)/2).attr('y',H-10).attr('text-anchor','middle').text('Days since modification');
+  $('coverage').textContent=`${points.length} ready · ${pending.length} pending · ${unavailable.length} unavailable. All ${files.length} cached file sizes are shown. Gray points await timestamps; pink points have unavailable ages. The right-hand area has no age coordinate. Timestamps may be reused for 60 s; Refresh timestamps checks again. ${data.preview?'Import preview; timestamps start after indexing. ':''}${fileCoverage()}`;
  }else if(lens==='hilbert'){
   const entries=[...data.files].sort((a,b)=>a.name.localeCompare(b.name));const represented=entries.reduce((s,e)=>s+e[metric()],0),rest=Math.max(0,root.value-represented);
   if(rest)entries.push({id:-1,name:'Other files / directory overhead',allocated:metric()==='allocated'?rest:0,apparent:metric()==='apparent'?rest:0,count:0,directory:false});
