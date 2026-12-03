@@ -13,7 +13,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[repr(C)]
@@ -47,7 +47,7 @@ unsafe extern "C" {
     fn CFNumberGetValue(v: *const c_void, t: isize, b: *mut c_void) -> u8;
     fn CFUUIDGetUUIDBytes(v: *const c_void) -> Uuid;
     fn FSEventsCopyUUIDForDevice(dev: i32) -> *const c_void;
-    fn FSEventsGetCurrentEventId() -> u64;
+    fn FSEventsGetLastEventIdForDeviceBeforeTime(dev: i32, time: f64) -> u64;
     fn FSEventStreamCreateRelativeToDevice(
         a: *const c_void,
         cb: Callback,
@@ -185,8 +185,19 @@ pub(super) fn token(root: &Path) -> io::Result<Token> {
             })
             .collect();
         mounts.sort();
+        // Replay is device-relative: use Apple's conservative device cursor,
+        // not the newest system-wide ID, which can lead the device history.
+        // This API explicitly takes POSIX seconds (not CF's 2001 epoch).
+        let before = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| err("system clock precedes Unix epoch"))?
+            .as_secs() as f64;
+        let cursor = FSEventsGetLastEventIdForDeviceBeforeTime(m.dev() as i32, before);
+        if cursor == 0 {
+            return Err(err("device journal cursor unavailable"));
+        }
         Ok(Token {
-            version: 1,
+            version: 2,
             device: m.dev(),
             root_identity: (m.dev(), m.ino()),
             boot,
@@ -194,7 +205,7 @@ pub(super) fn token(root: &Path) -> io::Result<Token> {
             credentials,
             mounts,
             relative_root: relative.as_os_str().as_bytes().to_vec(),
-            cursor: FSEventsGetCurrentEventId(),
+            cursor,
         })
     }
 }

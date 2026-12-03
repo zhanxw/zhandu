@@ -97,7 +97,7 @@ The table provides exact cached sizes even where layout areas are approximate. C
 
 ## Keeping zhandu fast
 
-This is an **independent Cargo package** with its own lockfile and build output. Installing or running zhandu does not build, start, or load the viewer. The main project's Rust files and Cargo manifests are unchanged.
+This is an **independent Cargo package** with its own lockfile and build output. Installing or running zhandu does not build, start, or load the viewer. The viewer is not linked into the main executable and adds no scanner dependencies.
 
 The viewer opens the source SQLite database **read-only**, copies 4,096 entries at a time into a private temporary database, and closes the source after import. Each source read transaction is limited to one batch; imports yield between batches and verify snapshot generation to avoid mixing scans. If zhandu replaces a snapshot during import, refresh to retry.
 

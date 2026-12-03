@@ -3,7 +3,7 @@ The first release of **zhandu-vis**, an independent, read-only browser companion
 - Eight lenses: cushioned treemap, sunburst, icicle, circle packing, weighted Voronoi treemap, Sankey, age–size scatter, and Hilbert map.
 - Directory navigation, saved-root selection, user/group ID or SID filters, and allocated/apparent sizes.
 - Bounded chart data and grouping of small entries; tested against synthetic million-file caches. Exact cached totals retain grouped bytes.
-- Private disk-backed index; the source database and zhandu scanner are unchanged. Optional live timestamps use two viewer-owned workers for at most 512 files.
+- Private disk-backed index; the viewer never modifies the source database or runs inside the zhandu scanner. Optional live timestamps use two viewer-owned workers for at most 512 files.
 - Localhost by default, optional `--host 0.0.0.0`, IPv6 support, per-launch token authentication, and same-origin checks. Network access uses plain HTTP; use a trusted network or SSH tunnel.
 - Embedded offline frontend: Node.js is not required to build or run the published crate.
 
