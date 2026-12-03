@@ -1,0 +1,11 @@
+{
+  "baseline": "Same candidate code with journal disabled; v0.7.0 full-refresh algorithm, schema 3; not an old binary",
+  "os": "ProductName:\t\tmacOS\nProductVersion:\t\t26.7.1\nBuildVersion:\t\t25G241\n",
+  "rust": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+  "arch": "arm64",
+  "benchmark_binary_sha256": "d982769fbbe9f6720c8af9f1394feb4af912ada0e27e4df4eb9cf243ec167060",
+  "threads": 8,
+  "repetitions": 7,
+  "order": "alternating journal/full then full/journal",
+  "disk_pressure_run": "discarded; only post-cleanup runs retained"
+}

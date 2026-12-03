@@ -57,6 +57,11 @@ jobs:
         run: cargo clippy --locked --all-targets --target ${{ matrix.target }} -- -D warnings
       - name: Test on native platform
         run: cargo test --locked --target ${{ matrix.target }}
+      - name: Validate native journal replay
+        if: runner.os == 'macOS'
+        run: |
+          cargo test --locked --target ${{ matrix.target }} native_replay -- --ignored --test-threads=1
+          cargo test --locked --target ${{ matrix.target }} journal_refresh_native_correctness -- --ignored --test-threads=1
       - name: Build optimized executable
         run: cargo build --locked --release --target ${{ matrix.target }}
       - name: Test Unix installer

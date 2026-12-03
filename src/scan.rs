@@ -31,9 +31,11 @@ pub struct ScanOptions {
 pub struct Progress {
     pub entries: AtomicU64,
     pub errors: AtomicU64,
-    /// 0: scanning, 1: building the tree and aggregating, 2: complete
+    /// 0: scanning, 1: aggregating, 2: complete, 3: checking journal
     pub phase: AtomicU8,
     pub cancelled: AtomicBool,
+    pub(crate) reused: AtomicU64,
+    pub(crate) hard_links: AtomicBool,
 }
 
 impl Progress {
@@ -73,6 +75,7 @@ struct Context<'a> {
     root_device: u64,
     next_directory: AtomicUsize,
     live: Option<&'a SyncSender<LiveEvent>>,
+    reuse: Option<&'a crate::journal::Reuse<'a>>,
 }
 
 /// Enumerate one directory, then distribute its metadata reads across the same
@@ -85,6 +88,32 @@ fn read_directory(path: &PathBuf, id: usize, context: &Context<'_>) -> Directory
         error_count: 0,
     };
     if context.progress.is_cancelled() {
+        return batch;
+    }
+    if let Some(reuse) = context.reuse
+        && let Some(entries) = reuse.entries(path)
+    {
+        let directories = entries.iter().filter(|(_, m)| m.is_dir).count();
+        context
+            .progress
+            .reused
+            .fetch_add((entries.len() - directories) as u64, Ordering::Relaxed);
+        context
+            .progress
+            .entries
+            .fetch_add(directories as u64, Ordering::Relaxed);
+        for (name, metadata) in entries {
+            let directory = metadata
+                .is_dir
+                .then(|| context.next_directory.fetch_add(1, Ordering::Relaxed));
+            batch.entries.push(Entry {
+                name,
+                metadata,
+                directory,
+            });
+        }
+        // The UI already displays this cached directory. Changed descendants
+        // still emit normal live deltas and the final tree replaces the preview.
         return batch;
     }
     #[cfg(target_os = "macos")]
@@ -151,6 +180,12 @@ fn read_directory(path: &PathBuf, id: usize, context: &Context<'_>) -> Directory
                 #[cfg(not(unix))]
                 let metadata = read_metadata(&path.join(name));
                 *result = Some(metadata);
+            }
+            if let Some(Ok(metadata)) = result
+                && !metadata.is_dir
+                && metadata.nlink > 1
+            {
+                context.progress.hard_links.store(true, Ordering::Relaxed);
             }
             inspected += 1;
         }
@@ -319,7 +354,7 @@ fn cancelled() -> io::Error {
 }
 
 pub fn scan(options: ScanOptions, progress: Arc<Progress>) -> io::Result<Tree> {
-    scan_inner(options, progress, None)
+    scan_inner(options, progress, None, None)
 }
 
 pub(crate) fn scan_live(
@@ -327,14 +362,26 @@ pub(crate) fn scan_live(
     progress: Arc<Progress>,
     sender: SyncSender<LiveEvent>,
 ) -> io::Result<Tree> {
-    scan_inner(options, progress, Some(&sender))
+    scan_inner(options, progress, Some(&sender), None)
+}
+
+pub(crate) fn scan_reusing(
+    options: ScanOptions,
+    progress: Arc<Progress>,
+    sender: &SyncSender<LiveEvent>,
+    reuse: &crate::journal::Reuse<'_>,
+) -> io::Result<Tree> {
+    scan_inner(options, progress, Some(sender), Some(reuse))
 }
 
 fn scan_inner(
     options: ScanOptions,
     progress: Arc<Progress>,
     live: Option<&SyncSender<LiveEvent>>,
+    reuse: Option<&crate::journal::Reuse<'_>>,
 ) -> io::Result<Tree> {
+    progress.hard_links.store(false, Ordering::Relaxed);
+    progress.phase.store(0, Ordering::Relaxed);
     let start = Instant::now();
     let root = fs::canonicalize(&options.path)?;
     let root_metadata = read_metadata(&root)?;
@@ -360,6 +407,7 @@ fn scan_inner(
         root_device: root_metadata.dev,
         next_directory: AtomicUsize::new(1),
         live,
+        reuse,
     };
     let mut tree = Tree {
         root: root.clone(),

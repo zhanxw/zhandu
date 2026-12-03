@@ -1,0 +1,380 @@
+[
+  {
+    "case": "unchanged",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 0,
+    "reused": 29700,
+    "seconds": 0.150238167
+  },
+  {
+    "case": "unchanged",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 0,
+    "reused": 0,
+    "seconds": 0.174238417
+  },
+  {
+    "case": "unchanged",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 1,
+    "reused": 0,
+    "seconds": 0.152475583
+  },
+  {
+    "case": "unchanged",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 1,
+    "reused": 29700,
+    "seconds": 0.127648791
+  },
+  {
+    "case": "unchanged",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 2,
+    "reused": 29700,
+    "seconds": 0.132429208
+  },
+  {
+    "case": "unchanged",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 2,
+    "reused": 0,
+    "seconds": 0.140744667
+  },
+  {
+    "case": "unchanged",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 3,
+    "reused": 0,
+    "seconds": 0.149113333
+  },
+  {
+    "case": "unchanged",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 3,
+    "reused": 29700,
+    "seconds": 0.124801541
+  },
+  {
+    "case": "unchanged",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 4,
+    "reused": 29700,
+    "seconds": 0.131805334
+  },
+  {
+    "case": "unchanged",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 4,
+    "reused": 0,
+    "seconds": 0.170584875
+  },
+  {
+    "case": "unchanged",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 5,
+    "reused": 0,
+    "seconds": 0.150154208
+  },
+  {
+    "case": "unchanged",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 5,
+    "reused": 29700,
+    "seconds": 0.135486916
+  },
+  {
+    "case": "unchanged",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 6,
+    "reused": 29700,
+    "seconds": 0.144383209
+  },
+  {
+    "case": "unchanged",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 6,
+    "reused": 0,
+    "seconds": 0.179971542
+  },
+  {
+    "case": "one_directory",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 0,
+    "reused": 29700,
+    "seconds": 0.230261375
+  },
+  {
+    "case": "one_directory",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 0,
+    "reused": 0,
+    "seconds": 0.166880208
+  },
+  {
+    "case": "one_directory",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 1,
+    "reused": 0,
+    "seconds": 0.144847125
+  },
+  {
+    "case": "one_directory",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 1,
+    "reused": 29700,
+    "seconds": 0.127949167
+  },
+  {
+    "case": "one_directory",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 2,
+    "reused": 29700,
+    "seconds": 0.122857
+  },
+  {
+    "case": "one_directory",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 2,
+    "reused": 0,
+    "seconds": 0.138347167
+  },
+  {
+    "case": "one_directory",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 3,
+    "reused": 0,
+    "seconds": 0.145040583
+  },
+  {
+    "case": "one_directory",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 3,
+    "reused": 29700,
+    "seconds": 0.134141125
+  },
+  {
+    "case": "one_directory",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 4,
+    "reused": 29700,
+    "seconds": 0.130043542
+  },
+  {
+    "case": "one_directory",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 4,
+    "reused": 0,
+    "seconds": 0.261202959
+  },
+  {
+    "case": "one_directory",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 5,
+    "reused": 0,
+    "seconds": 0.178630208
+  },
+  {
+    "case": "one_directory",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 5,
+    "reused": 29700,
+    "seconds": 0.150188375
+  },
+  {
+    "case": "one_directory",
+    "message": "Journal refresh: 29700 cached files reused; 401 scanned entries",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 6,
+    "reused": 29700,
+    "seconds": 0.35221775
+  },
+  {
+    "case": "one_directory",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 6,
+    "reused": 0,
+    "seconds": 0.199249375
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Full scan: journal history incomplete or ambiguous; cache saved",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 0,
+    "reused": 0,
+    "seconds": 0.238863125
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 0,
+    "reused": 0,
+    "seconds": 0.314927084
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 1,
+    "reused": 0,
+    "seconds": 0.219294792
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 1,
+    "reused": 0,
+    "seconds": 0.207623834
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 2,
+    "reused": 0,
+    "seconds": 0.153148667
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 2,
+    "reused": 0,
+    "seconds": 0.149057875
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 3,
+    "reused": 0,
+    "seconds": 0.136295416
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 3,
+    "reused": 0,
+    "seconds": 0.140224583
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 4,
+    "reused": 0,
+    "seconds": 0.159743792
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 4,
+    "reused": 0,
+    "seconds": 0.238574666
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 5,
+    "reused": 0,
+    "seconds": 0.151607292
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 5,
+    "reused": 0,
+    "seconds": 0.161637667
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "journal",
+    "nodes": 30101,
+    "rep": 6,
+    "reused": 0,
+    "seconds": 0.157936917
+  },
+  {
+    "case": "hardlink_fallback",
+    "message": "Cache saved",
+    "mode": "full",
+    "nodes": 30101,
+    "rep": 6,
+    "reused": 0,
+    "seconds": 0.14703625
+  }
+]

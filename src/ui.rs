@@ -1730,7 +1730,7 @@ pub fn run(
                 }
             }
             terminal.draw(|frame| {
-                let phase = if !startup_ready { "Loading cache / preparing scan" } else if progress.phase.load(Ordering::Relaxed) == 1 { "Aggregating ownership totals" } else { "Scanning" };
+                let phase = if !startup_ready { "Loading cache / preparing scan" } else if progress.phase.load(Ordering::Relaxed) == 3 { "Checking change journal" } else if progress.phase.load(Ordering::Relaxed) == 1 { "Aggregating ownership totals" } else { "Scanning" };
                 let text = format!("{phase}: {root_label}\n\n{} entries inspected | {} errors | {:.1}s\n\nOpening live results as entries arrive. q / Esc / Ctrl-C cancels.",
                     progress.entries.load(Ordering::Relaxed), progress.errors.load(Ordering::Relaxed), start.elapsed().as_secs_f64());
                 frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(" zhandu ")), frame.area());

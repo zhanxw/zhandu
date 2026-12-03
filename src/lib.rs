@@ -1,5 +1,6 @@
 pub mod cache;
 mod deletion;
+mod journal;
 pub mod model;
 pub mod platform;
 pub mod scan;

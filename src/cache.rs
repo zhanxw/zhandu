@@ -14,20 +14,29 @@ use std::{
 };
 
 const APP_ID: i64 = 0x5A445531;
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 #[derive(Clone, Debug)]
 pub struct CacheConfig {
     pub enabled: bool,
+    pub journal: bool,
     pub path: Option<PathBuf>,
 }
 impl Default for CacheConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            journal: true,
             path: None,
         }
     }
+}
+
+pub(crate) struct Snapshot {
+    pub tree: Tree,
+    pub age: i64,
+    pub journal: Option<crate::journal::Checkpoint>,
+    generation: (i64, i64),
 }
 
 #[derive(Clone)]
@@ -211,7 +220,7 @@ impl Cache {
                 CREATE TABLE IF NOT EXISTS snapshots (id INTEGER PRIMARY KEY, key BLOB NOT NULL UNIQUE, started INTEGER NOT NULL, saved INTEGER NOT NULL, elapsed REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS nodes (snapshot INTEGER NOT NULL, id INTEGER NOT NULL, parent INTEGER, name BLOB NOT NULL, dev INTEGER NOT NULL, ino INTEGER NOT NULL, uid TEXT NOT NULL, gid TEXT NOT NULL, is_dir INTEGER NOT NULL, symlink INTEGER NOT NULL, shared INTEGER NOT NULL, allocated INTEGER NOT NULL, apparent INTEGER NOT NULL, inodes INTEGER NOT NULL, PRIMARY KEY(snapshot,id), FOREIGN KEY(snapshot) REFERENCES snapshots(id) ON DELETE CASCADE);
                 PRAGMA application_id=0x5A445531; PRAGMA user_version=1; COMMIT;").map_err(error)?;
-        } else if app != APP_ID || (version != 1 && version != VERSION) {
+        } else if app != APP_ID || !(1..=VERSION).contains(&version) {
             return Err(error("Unsupported cache database format"));
         }
         if version <= 1 {
@@ -228,12 +237,19 @@ impl Cache {
             )
             .map_err(error)?;
         }
+        if version <= 2 {
+            conn.execute_batch("BEGIN IMMEDIATE; ALTER TABLE snapshots ADD COLUMN journal TEXT; PRAGMA user_version=3; COMMIT;").map_err(error)?;
+        }
         conn.pragma_update(None, "foreign_keys", true)
             .map_err(error)?;
         Ok(conn)
     }
 
+    #[cfg(test)]
     pub fn load(&self, progress: &Progress) -> io::Result<Option<(Tree, i64)>> {
+        Ok(self.load_snapshot(progress)?.map(|s| (s.tree, s.age)))
+    }
+    pub fn load_snapshot(&self, progress: &Progress) -> io::Result<Option<Snapshot>> {
         // Do not create a database until there is a completed scan to save.
         if !self.path.exists() {
             return Ok(None);
@@ -242,7 +258,7 @@ impl Cache {
         let tx = conn.transaction().map_err(error)?;
         let info = tx
             .query_row(
-                "SELECT id,saved,elapsed,error_count,errors FROM snapshots WHERE root_key=?1 ORDER BY started DESC,id DESC LIMIT 1",
+                "SELECT id,saved,elapsed,error_count,errors,journal,started FROM snapshots WHERE root_key=?1 ORDER BY started DESC,id DESC LIMIT 1",
                 [&self.key],
                 |r| {
                     Ok((
@@ -251,12 +267,14 @@ impl Cache {
                         r.get::<_, f64>(2)?,
                         r.get::<_, i64>(3)?,
                         r.get::<_, String>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                        r.get::<_, i64>(6)?,
                     ))
                 },
             )
             .optional()
             .map_err(error)?;
-        let Some((snapshot, saved, elapsed, error_count, errors)) = info else {
+        let Some((snapshot, saved, elapsed, error_count, errors, journal, started)) = info else {
             return Ok(None);
         };
         let mut tree = Tree {
@@ -338,11 +356,48 @@ impl Cache {
         if tree.nodes[0].scan.errors != tree.error_count {
             return Err(error("Inconsistent cached scan status"));
         }
-        Ok(Some((tree, now().saturating_sub(saved).max(0))))
+        Ok(Some(Snapshot {
+            tree,
+            age: now().saturating_sub(saved).max(0),
+            // Invalid/missing checkpoints never prevent the preview or full scan.
+            journal: journal.and_then(|s| serde_json::from_str(&s).ok()),
+            generation: (snapshot, started),
+        }))
+    }
+
+    /// Advance only the checkpoint when no nodes changed. Match both id and start
+    /// time: SQLite may reuse an id after another process replaces the snapshot.
+    pub fn advance(
+        &self,
+        snapshot: &Snapshot,
+        journal: &crate::journal::Checkpoint,
+        progress: &Progress,
+    ) -> io::Result<()> {
+        if progress.is_cancelled() {
+            return Err(error("Refresh cancelled"));
+        }
+        let mut conn = self.open()?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(error)?;
+        tx.execute("UPDATE snapshots SET journal=?1,started=?2,saved=?3 WHERE id=?4 AND started=?5 AND root_key=?6 AND started<=?2",
+            params![serde_json::to_string(journal).map_err(error)?,self.started,now(),snapshot.generation.0,snapshot.generation.1,self.key]).map_err(error)?;
+        if progress.is_cancelled() {
+            return Err(error("Refresh cancelled"));
+        }
+        tx.commit().map_err(error)
     }
 
     /// Save complete and partial snapshots separately; interruption replaces neither.
     pub fn save(&self, tree: &Tree, progress: &Progress) -> io::Result<()> {
+        self.save_snapshot(tree, progress, None)
+    }
+    pub fn save_snapshot(
+        &self,
+        tree: &Tree,
+        progress: &Progress,
+        journal: Option<&crate::journal::Checkpoint>,
+    ) -> io::Result<()> {
         if tree.root != self.root
             || tree
                 .nodes
@@ -380,8 +435,8 @@ impl Cache {
         tx.execute("DELETE FROM snapshots WHERE key=?1", [&key])
             .map_err(error)?;
         tx.execute(
-            "INSERT INTO snapshots (key,started,saved,elapsed,root_key,error_count,errors) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-            params![key, self.started, now(), tree.elapsed_seconds, self.key, tree.error_count as i64, serde_json::to_string(&tree.errors).map_err(error)?],
+            "INSERT INTO snapshots (key,started,saved,elapsed,root_key,error_count,errors,journal) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![key, self.started, now(), tree.elapsed_seconds, self.key, tree.error_count as i64, serde_json::to_string(&tree.errors).map_err(error)?, journal.map(serde_json::to_string).transpose().map_err(error)?],
         )
         .map_err(error)?;
         let snapshot = tx.last_insert_rowid();
@@ -452,6 +507,7 @@ mod tests {
         };
         let config = CacheConfig {
             enabled: true,
+            journal: true,
             path: Some(dir.path().join("cache/scans.sqlite3")),
         };
         (dir, options, config)
@@ -596,7 +652,8 @@ mod tests {
         cache.save(&tree, &Progress::default()).unwrap();
         let conn = cache.open().unwrap();
         conn.execute_batch(
-            "DROP INDEX snapshots_root;
+            "ALTER TABLE snapshots DROP COLUMN journal;
+            DROP INDEX snapshots_root;
             ALTER TABLE snapshots DROP COLUMN root_key;
             ALTER TABLE snapshots DROP COLUMN error_count;
             ALTER TABLE snapshots DROP COLUMN errors;
@@ -616,6 +673,28 @@ mod tests {
                 .unwrap(),
             VERSION
         );
+    }
+
+    #[test]
+    fn v2_preview_survives_migration_and_invalid_journal_is_ignored() {
+        let (_dir, options, config) = fixture();
+        let cache = Cache::new(&options, &config).unwrap().unwrap();
+        let p = Progress::default();
+        let tree = scan(options, std::sync::Arc::default()).unwrap();
+        cache.save(&tree, &p).unwrap();
+        let conn = cache.open().unwrap();
+        conn.execute_batch("ALTER TABLE snapshots DROP COLUMN journal; PRAGMA user_version=2;")
+            .unwrap();
+        drop(conn);
+        let snapshot = cache.load_snapshot(&p).unwrap().unwrap();
+        assert!(snapshot.journal.is_none());
+        assert_eq!(snapshot.tree.nodes[0].total, tree.nodes[0].total);
+        cache
+            .open()
+            .unwrap()
+            .execute("UPDATE snapshots SET journal='invalid'", [])
+            .unwrap();
+        assert!(cache.load_snapshot(&p).unwrap().unwrap().journal.is_none());
     }
 
     #[test]

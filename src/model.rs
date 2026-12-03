@@ -106,7 +106,7 @@ impl<'a> IntoIterator for &'a OwnerMap {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Node {
     pub scan: ScanState,
     pub identity: (u64, u64),
@@ -146,7 +146,7 @@ impl Node {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Tree {
     pub root: PathBuf,
     pub nodes: Vec<Node>,
