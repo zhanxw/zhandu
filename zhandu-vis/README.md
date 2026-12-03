@@ -240,3 +240,8 @@ Lens names use a short title with a smaller technical subtitle:
 | Block Tapestry | Hilbert Space-Filling Curve |
 | Storage River | Alluvial / Sankey Flow Diagram |
 | Constellations | Zoomable Circle Packing |
+
+Version-4 caches and interrupted checkpoints are supported. Interrupted checkpoints are
+explicitly labeled incomplete even with zero filesystem errors; they can mix stale and
+fresh rows during an active TUI refresh. Headless scans commit at completion, without
+periodic checkpoint copies; Ctrl-C retains the previous saved snapshot.

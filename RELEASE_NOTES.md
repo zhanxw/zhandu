@@ -1,5 +1,7 @@
 **zhandu v0.8.0** adds `--scan-only`: update the SQLite scan cache without a terminal, using existing scan/journal behavior. Progress goes to stderr; exit codes distinguish complete, partial, failed and cancelled scans. Duplicate headless refreshes are locked per database/root/options. Failed and cancelled refreshes retain the previous snapshot.
 
+Also includes the newly merged TUI checkpoint support: periodic partial saves and save-on-cancel, preserving the previous complete scan. Cache schema upgrades to version 4; upgrade the companion to 0.2.0 to read it. Headless scans save at completion.
+
 Install or upgrade: `curl -fsSL https://raw.githubusercontent.com/zhanxw/zhandu/main/install.sh | sh` (macOS/Linux), or `irm https://raw.githubusercontent.com/zhanxw/zhandu/main/install.ps1 | iex` (Windows PowerShell).
 
 **zhandu v0.7.0** improves scanner performance and memory use while preserving user/group accounting and deterministic hard-link attribution.

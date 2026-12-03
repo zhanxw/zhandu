@@ -13,6 +13,7 @@ const lenses=[
 ];
 const lensSubtitles={treemap:'Van Wijk 3D-Cushioned Treemap',sunburst:'Zoomable Radial Sunburst',icicle:'Icicle / Flame Cross-Section',packing:'Zoomable Circle Packing',voronoi:'Weighted Voronoi Treemap',sankey:'Alluvial / Sankey Flow Diagram',scatter:'Age × Size Log-Scatter Plot',hilbert:'Hilbert Space-Filling Curve'};
 let lens='treemap',data=null,node=0,generation=0,worker=null,resizeTimer,paused=false,pending=null,activeMetadata=false,submissions=Promise.resolve(),loading=false,checking=false,replacing=false;
+const observedSnapshots=new Map();
 const palette=['#86bf9e','#d9b56d','#74aeb8','#c18b79','#a79ac7','#9fc775','#d29db2','#77a6d1'];
 const color=e=>e.id<0?'#52645e':palette[Math.abs(e.id)%palette.length];
 const metric=()=>$('metric').value;
@@ -20,7 +21,7 @@ const size=n=>{if(!n)return '0 B';const i=Math.min(5,Math.floor(Math.log(n)/Math
 function status(text,error=false){$('status').textContent=text;$('status').classList.toggle('error',error);}
 async function api(path,options={}){const r=await fetch('/api/'+path,{...options,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});const j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j;}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function roots(snapshots=null){snapshots??=await api('snapshots');const previous=$('snapshot').value;$('snapshot').replaceChildren();for(const s of snapshots){const o=new Option(`${s.root} · ${new Date(s.saved*1000).toLocaleString()}${s.errors?' · incomplete':''}`,s.id);$('snapshot').add(o);}if([...$('snapshot').options].some(o=>o.value===previous))$('snapshot').value=previous;if(!snapshots.length)throw Error('No saved scans. Run zhandu, finish a scan, then reopen this viewer.');}
+async function roots(snapshots=null){snapshots??=await api('snapshots');for(const s of [...snapshots].reverse())observedSnapshots.set(s.scope_key,s.generation);const previous=$('snapshot').value;$('snapshot').replaceChildren();for(const s of snapshots){const o=new Option(`${s.root} · ${new Date(s.saved*1000).toLocaleString()}${s.interrupted?' · interrupted':s.errors?' · incomplete':''}`,s.id);$('snapshot').add(o);}if([...$('snapshot').options].some(o=>o.value===previous))$('snapshot').value=previous;if(!snapshots.length)throw Error('No saved scans. Run zhandu, finish a scan, then reopen this viewer.');}
 async function load(refresh=false,refreshMetadata=false,background=false){const g=++generation;loading=true;replacing=background;pending=null;status(background?'Updated snapshot found · preparing replacement…':'Loading view…');if(!background)$('chart').style.opacity='.45';try {
  const request={directory_key:data&&node===data.tree.id?data.directory_key:null,preserve_path:refresh,snapshot:Number($('snapshot').value),node,kind:$('kind').value,owner:$('owner').value.trim(),metric:metric(),files:['scatter','hilbert'].includes(lens),metadata:lens==='scatter',refresh_metadata:refreshMetadata,refresh,top:$('scope').value==='top'};
  activeMetadata=request.metadata;
@@ -36,7 +37,7 @@ async function load(refresh=false,refreshMetadata=false,background=false){const 
    if((lens==='scatter'&&!request.metadata&&!data?.timestamps_enabled)||(lens==='hilbert'&&!request.files&&!request.top)){load();}break;
   }
  }await sleep(250);}
- }catch(e){if(g===generation){status(e.message,true);}}finally{if(g===generation){loading=false;replacing=false;$('chart').style.opacity='1';}}}
+ }catch(e){if(g===generation){status(e.message,true);if(background&&data)observedSnapshots.set(data.snapshot.scope_key,data.snapshot.generation);}}finally{if(g===generation){loading=false;replacing=false;$('chart').style.opacity='1';}}}
 function navigate(id){if(id<0 || data?.preview)return;if(replacing){status('Preparing updated snapshot · directory navigation resumes when ready');return;}node=id;load();}
 function timestampControl(enabled,priority=null){
  const g=generation;
@@ -65,7 +66,7 @@ function tooltip(event,e){const t=$('tooltip');t.textContent=`${e.path||e.name}\
 function marks(selection,access=d=>d.data){selection.attr('class','mark').on('mousemove',(ev,d)=>tooltip(ev,access(d))).on('mouseleave',()=>$('tooltip').hidden=true).on('click',(_,d)=>{const e=access(d);if(e.directory)navigate(e.id);else if(lens==='scatter'&&e.modified==null&&e.metadata_state!=='unavailable'){timestampControl(true,e.id);status('Prioritized '+e.name+' · active filesystem calls finish first');}});selection.append('title').text(d=>`${access(d).path||access(d).name}: ${size(access(d)[metric()])}`);return selection;}
 function render(){if(!data)return;$('refresh-times').hidden=lens!=='scatter';if(worker){worker.terminate();worker=null;}$('tooltip').hidden=true;const [,title,description]=lenses.find(l=>l[0]===lens);$('lens-title').textContent=title;$('lens-subtitle').textContent=lensSubtitles[lens];$('description').textContent=description;
  $('total').textContent=size(data.tree[metric()]);$('total-label').textContent=`${metric()} in ${data.top?'selected files':'this view'}`;
- $('snapshot-info').textContent=`Saved ${new Date(data.snapshot.saved*1000).toLocaleString()} · ${data.snapshot.errors?`INCOMPLETE: ${data.snapshot.errors} scan errors`:'Completed scan'} · Filter: ${data.filter.kind==='all'?'All owners':(data.filter.kind==='uid'?'User ':'Group ')+data.filter.owner} · Owner IDs are from the cache. Saved snapshots are checked every 5 seconds. Rescan filesystem updates disk usage; timestamps are refreshed separately.`;
+ $('snapshot-info').textContent=`Saved ${new Date(data.snapshot.saved*1000).toLocaleString()} · ${data.snapshot.interrupted?'INCOMPLETE: interrupted checkpoint':data.snapshot.errors?`INCOMPLETE: ${data.snapshot.errors} scan errors`:'Completed scan'} · Filter: ${data.filter.kind==='all'?'All owners':(data.filter.kind==='uid'?'User ':'Group ')+data.filter.owner} · Owner IDs are from the cache. Saved snapshots are checked every 5 seconds. Rescan filesystem updates disk usage; timestamps are refreshed separately.`;
  if(data.preview)$('snapshot-info').textContent+=` Preview · ${data.processed.toLocaleString()} entries processed · ${data.selection_complete?'largest-file selection complete; preparing full exploration':'largest files found so far; selection may change'}. Directory navigation becomes available when indexing finishes.`;
  $('breadcrumbs').replaceChildren();data.breadcrumbs.forEach((c,i)=>{if(i){const s=document.createElement('span');s.textContent='/';$('breadcrumbs').append(s);}const b=document.createElement('button');b.disabled=!!data.preview;b.textContent=c.name;b.onclick=()=>navigate(c.id);$('breadcrumbs').append(b);});updateOwners();
  const entries=['scatter','hilbert'].includes(lens)?data.files:(data.tree.children.length?data.tree.children:[data.tree]);
@@ -149,10 +150,10 @@ async function checkUpdates(){
   const scan=await api('rescan');$('rescan').disabled=!scan.enabled||scan.running;
   $('rescan').title=scan.enabled?'Scan this saved root using zhandu --scan-only':'Start zhandu-vis with --allow-rescan to enable';
   $('rescan').textContent=scan.running?'Scanning filesystem…':'Rescan filesystem';$('scan-status').textContent=scan.message;
-  if(data&&!loading&&!paused){
+  if(data&&!replacing&&!paused&&(!loading||activeMetadata&&!data.preview)&&Number($('snapshot').value)===data.snapshot.id){
    const snapshots=await api('snapshots');
    const next=snapshots.find(s=>s.scope_key===data.snapshot.scope_key);
-   if(next&&next.generation!==data.snapshot.generation){await roots(snapshots);$('snapshot').value=String(next.id);await load(true,false,true);}
+   if(next&&next.generation!==(observedSnapshots.get(next.scope_key)||data.snapshot.generation)){await roots(snapshots);$('snapshot').value=String(next.id);await load(true,false,true);}
   }
  }catch(e){$('scan-status').textContent=e.message;}finally{checking=false;}
 }

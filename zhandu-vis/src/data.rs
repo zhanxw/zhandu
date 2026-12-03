@@ -67,8 +67,10 @@ fn source(path: &Path) -> Result<Connection> {
     c.busy_timeout(Duration::from_millis(50))?;
     let app: i64 = c.pragma_query_value(None, "application_id", |r| r.get(0))?;
     let version: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if app != 0x5A445531 || !(2..=3).contains(&version) {
-        return Err("Expected a zhandu schema-v2/v3 cache; run zhandu 0.7.0 or newer first".into());
+    if app != 0x5A445531 || !(2..=4).contains(&version) {
+        return Err(
+            "Expected a zhandu schema-v2/v3/v4 cache; run zhandu 0.7.0 or newer first".into(),
+        );
     }
     c.execute_batch("PRAGMA query_only=ON; PRAGMA cache_size=-2048;")?;
     Ok(c)
@@ -82,6 +84,7 @@ pub struct Snapshot {
     pub saved: i64,
     pub started: i64,
     pub errors: i64,
+    pub interrupted: bool,
     #[serde(skip)]
     pub root_path: PathBuf,
 }
@@ -91,6 +94,14 @@ fn snapshot(c: &Connection, id: i64) -> Result<Snapshot> {
         [id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
+    let version: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let interrupted = if version >= 4 {
+        c.query_row("SELECT interrupted FROM snapshots WHERE id=?", [id], |r| {
+            r.get::<_, bool>(0)
+        })?
+    } else {
+        false
+    };
     let key: serde_json::Value = serde_json::from_slice(&key)?;
     if key[0].as_str() != Some(std::env::consts::OS) {
         return Err("Cache belongs to another operating system".into());
@@ -104,11 +115,12 @@ fn snapshot(c: &Connection, id: i64) -> Result<Snapshot> {
         id,
         root: root_path.to_string_lossy().into_owned(),
         scope_key: key.to_string(),
-        generation: format!("{started}:{saved}"),
+        generation: format!("{started}:{saved}:{id}:{interrupted}:{errors}"),
         root_path,
         saved,
         started,
         errors,
+        interrupted,
     })
 }
 pub fn snapshots(path: &Path) -> Result<Vec<Snapshot>> {
@@ -145,7 +157,9 @@ impl Store {
         }
         let excludes: Vec<Vec<u8>> = serde_json::from_value(key[4].clone())?;
         for name in excludes {
-            command.arg("--exclude").arg(decode(name)?);
+            let mut argument = OsString::from("--exclude=");
+            argument.push(decode(name)?);
+            command.arg(argument);
         }
         command.arg("--").arg(snap.root_path);
         Ok(command)
@@ -195,7 +209,7 @@ impl Store {
             // Never hold a source transaction during aggregation, layout, or metadata reads.
             let read = src.transaction()?;
             let current = snapshot(&read, id)?;
-            if current.started != snap.started || current.saved != snap.saved {
+            if current.generation != snap.generation {
                 return Err("Snapshot changed during import; refresh to retry".into());
             }
             let mut s=read.prepare("SELECT id,parent,name,uid,gid,is_dir,symlink,dev,ino,allocated,apparent FROM nodes WHERE snapshot=? AND id>? ORDER BY id LIMIT ?")?;
@@ -825,5 +839,18 @@ mod tests {
                 .sum::<i64>(),
             1120
         );
+    }
+    #[test]
+    fn v4_interrupted_snapshots_are_distinct_from_completed_generations() {
+        let (_temp, path) = fixture();
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch("ALTER TABLE snapshots ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=4").unwrap();
+        let complete = snapshots(&path).unwrap().remove(0);
+        c.execute("UPDATE snapshots SET interrupted=1", []).unwrap();
+        let partial = snapshots(&path).unwrap().remove(0);
+        assert!(partial.interrupted);
+        assert_ne!(complete.generation, partial.generation);
+        let store = Store::import(&path, partial.id, &|_| {}).unwrap();
+        assert!(store.snapshot.interrupted);
     }
 }
