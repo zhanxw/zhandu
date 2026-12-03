@@ -99,6 +99,7 @@ impl ScanSession {
                 cached,
                 token,
                 warning,
+                false,
             );
             // Never silently re-arm a changed file with its new identity/content.
             let valid = if let Ok(tree) = &result {
@@ -125,6 +126,7 @@ impl ScanSession {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn refresh(
     options: ScanOptions,
     progress: Arc<Progress>,
@@ -133,6 +135,7 @@ fn refresh(
     cached: Option<Snapshot>,
     token: Option<journal::Token>,
     warning: Option<String>,
+    strict: bool,
 ) -> (io::Result<Tree>, Option<String>) {
     progress.reused.store(0, Ordering::Relaxed);
     progress.hard_links.store(false, Ordering::Relaxed);
@@ -152,6 +155,7 @@ fn refresh(
                                 "Journal refresh: {} entries reused; no changes",
                                 snapshot.tree.nodes.len()
                             ),
+                            Err(e) if strict => return (Err(e), None),
                             Err(e) => format!("Journal refresh; cache not updated: {e}"),
                         };
                         drop(reuse);
@@ -211,6 +215,7 @@ fn refresh(
                 Ok(()) => fallback
                     .map(|reason| format!("Full scan: {reason}; cache saved"))
                     .unwrap_or_else(|| "Cache saved".into()),
+                Err(e) if strict => return (Err(e), None),
                 Err(e) => format!("Cache not saved: {e}"),
             },
         )
@@ -218,6 +223,110 @@ fn refresh(
         warning
     };
     (result, message)
+}
+
+/// One-shot, noninteractive cache refresh. A kernel lock prevents duplicate
+/// headless scans for this cache/root/options and releases even after a crash.
+pub fn scan_only(
+    options: ScanOptions,
+    progress: Arc<Progress>,
+    config: CacheConfig,
+) -> io::Result<i32> {
+    use std::{
+        hash::{Hash, Hasher},
+        time::{Duration, Instant},
+    };
+    let cache =
+        Cache::new(&options, &config)?.ok_or_else(|| io::Error::other("Caching is required"))?;
+    let database = config
+        .path
+        .clone()
+        .or_else(crate::cache::default_path)
+        .ok_or_else(|| io::Error::other("No cache path"))?;
+    if let Some(parent) = database.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    std::fs::canonicalize(&options.path)?.hash(&mut hash);
+    options.one_file_system.hash(&mut hash);
+    let mut excludes = options.excludes.clone();
+    excludes.sort();
+    excludes.dedup();
+    excludes.hash(&mut hash);
+    let lock_path = database.with_extension(format!("scan-{:016x}.lock", hash.finish()));
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock_path)?;
+    lock.try_lock().map_err(|e| {
+        io::Error::other(format!(
+            "Another scan may already be running for this root: {e}"
+        ))
+    })?;
+    let (done_tx, done_rx) = mpsc::channel();
+    let (live_tx, live_rx) = mpsc::sync_channel(32);
+    std::thread::spawn(move || for _ in live_rx {});
+    let worker_progress = progress.clone();
+    std::thread::spawn(move || {
+        let _lock = lock;
+        let result = (|| {
+            let token = if config.journal {
+                journal::begin(&options.path).ok()
+            } else {
+                None
+            };
+            let cached = if token.is_some() {
+                cache.load_snapshot(&worker_progress)?
+            } else {
+                None
+            };
+            let (result, message) = refresh(
+                options,
+                worker_progress,
+                live_tx,
+                Some(&cache),
+                cached,
+                token,
+                None,
+                true,
+            );
+            let tree = result?;
+            Ok::<_, io::Error>((tree.error_count, tree.nodes.len(), message))
+        })();
+        let _ = done_tx.send(result);
+    });
+    let mut last = Instant::now();
+    eprintln!("Refreshing saved scan…");
+    loop {
+        if progress.is_cancelled() {
+            return Ok(130);
+        }
+        match done_rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(result) => {
+                let (errors, entries, message) = result?;
+                eprintln!(
+                    "{} entries; {} errors. {}",
+                    entries,
+                    errors,
+                    message.unwrap_or_default()
+                );
+                return Ok(if errors == 0 { 0 } else { 2 });
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(io::Error::other("Scan worker stopped"));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if last.elapsed() >= Duration::from_secs(1) {
+            eprintln!(
+                "{} entries scanned",
+                progress.entries.load(Ordering::Relaxed)
+            );
+            last = Instant::now();
+        }
+    }
 }
 
 #[cfg(test)]

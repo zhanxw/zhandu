@@ -27,6 +27,14 @@ try {
  assert.equal(views,1,'selecting scatter restarted the import');
  assert.match(state.metadata_progress,/ready.*queued.*reading/);
  const first=state.preview.files.find(f=>f.modified!=null);
+ assert.ok(first.path.startsWith(realpathSync(temp)), 'preview needs full native path');
+ const point=page.locator(`#chart circle[data-file-id="${first.id}"]`);
+ await point.dispatchEvent('mousemove',{clientX:300,clientY:300});
+ assert.ok((await page.locator('#tooltip').textContent()).includes(first.path));
+ assert.ok((await point.locator('title').textContent()).includes(first.path));
+ assert.equal(await page.locator('[data-lens="scatter"] span').textContent(),'Fossils & Dust');
+ assert.equal(await page.locator('[data-lens="scatter"] small').textContent(),'Age × Size Log-Scatter Plot');
+ assert.equal((await page.request.get(new URL('/favicon.svg',url).href)).status(),200);
  const priority=state.preview.files.filter(f=>f.modified==null).at(-1).id;
  await page.locator(`#chart circle[data-file-id="${priority}"]`).dispatchEvent('click');
  await page.waitForFunction(id=>document.querySelector(`#chart circle[data-file-id="${id}"][data-state="ready"]`),priority,{timeout:1500});

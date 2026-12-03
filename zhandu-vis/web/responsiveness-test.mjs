@@ -24,7 +24,7 @@ try {
  assert.equal(state.result,null,'test must switch while metadata is still running');
  const start=Date.now();
  await page.click('[data-lens="sankey"]');
- await page.waitForFunction(()=>document.querySelector('#lens-title').textContent==='Sankey' && document.querySelector('#status').textContent.includes('Saved snapshot'),null,{timeout:1500});
+ await page.waitForFunction(()=>document.querySelector('#lens-title').textContent==='Storage River' && document.querySelector('#status').textContent.includes('Saved snapshot'),null,{timeout:1500});
  assert.ok(await page.locator('#chart path').count());
  assert.ok(Date.now()-start<1500,'lens switch waited for blocked metadata');
  // A burst of requests must always replace pending work, never return busy.
@@ -41,7 +41,7 @@ try {
  await page.click('[data-lens="icicle"]');
  await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Saved snapshot'),null,{timeout:1500});
  await page.waitForTimeout(2500);
- assert.equal(await page.locator('#lens-title').textContent(),'Icicle');
+ assert.equal(await page.locator('#lens-title').textContent(),'Strata');
  assert.ok((await page.locator('#status').textContent()).includes('Saved snapshot'),'late metadata overwrote selected lens');
  await page.click('[data-lens="scatter"]');
  await page.waitForFunction(()=>document.querySelector('#status').textContent.includes('Timestamps:'));

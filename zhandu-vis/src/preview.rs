@@ -42,10 +42,18 @@ impl Preview {
             .map(|Reverse((size, Reverse(id)))| (*size, *id))
             .collect();
         ranked.sort_by_key(|(size, id)| (Reverse(*size), *id));
-        let files = ranked
+        let mut files = ranked
             .iter()
             .map(|(_, id)| crate::data::read_entry(db, *id))
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        for file in &mut files {
+            file.path = Some(
+                crate::data::native_path(db, snapshot, file.id)
+                    .map_err(rusqlite::Error::ToSqlConversionFailure)?
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
         let tree = selected_tree(db, 0, &files)?;
         Ok(
             json!({"snapshot":snapshot,"tree":tree,"files":files,"breadcrumbs":[{"id":0,"name":snapshot.root}],"users":[],"groups":[],"filter":{"kind":kind,"owner":owner},"preview":true,"selection_complete":complete,"processed":processed,"scope_bytes":self.bytes,"top":true,"metric":metric}),
@@ -100,7 +108,9 @@ pub fn selected_tree(db: &Connection, root: i64, files: &[Entry]) -> rusqlite::R
                 .map(crate::data::display_name)
             })
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        leaf.path = Some(names.join("/"));
+        if leaf.path.is_none() {
+            leaf.path = Some(names.join("/"));
+        }
         if names.len() > 4 {
             leaf.name = names[3..].join("/");
         }

@@ -54,6 +54,9 @@ struct Args {
     /// Print JSON summary, owner totals, and immediate children, without TUI
     #[arg(long)]
     json: bool,
+    /// Refresh the SQLite cache without a terminal, then exit
+    #[arg(long, conflicts_with_all = ["json", "no_cache"])]
+    scan_only: bool,
     /// Add formatted sizes (KiB, MiB, GiB, etc.) to JSON, retaining exact byte counts
     #[arg(long, requires = "json")]
     human_readable: bool,
@@ -217,6 +220,17 @@ fn run(args: Args) -> Result<i32, Box<dyn std::error::Error>> {
     let progress = Arc::new(Progress::default());
     let signal_progress = progress.clone();
     ctrlc::set_handler(move || signal_progress.cancel())?;
+    if args.scan_only {
+        return Ok(zhandu::scan_only(
+            options,
+            progress,
+            zhandu::cache::CacheConfig {
+                enabled: true,
+                journal: !args.no_journal,
+                path: args.cache_db,
+            },
+        )?);
+    }
     if args.json {
         let tree = match scan(options, progress.clone()) {
             Ok(tree) => tree,
@@ -237,7 +251,7 @@ fn run(args: Args) -> Result<i32, Box<dyn std::error::Error>> {
     } else {
         if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
             return Err(
-                "interactive mode needs a terminal; use --json for redirected output".into(),
+                "interactive mode needs a terminal; use --scan-only to refresh the cache or --json for redirected output".into(),
             );
         }
         let view = match args.view {

@@ -342,3 +342,37 @@ Local synthetic tests with **one million files** imported in **4.1–4.9 seconds
 The viewer now starts with **progressive previews of the largest 512 files found so far**, updating in the background as it imports the saved cache. Pause/resume visual updates without stopping the import, or switch to **All entries (grouped)** for full totals. Early percentages are labeled as a share of processed bytes; final rankings cover the selected directory and owner filter. Scatter shows cached file sizes immediately in an age-pending area, then adds ages individually while indexing continues. Click a pending point to prioritize it; timestamp counts are shown separately from indexing progress. Recent timestamps are reused for 60 seconds; **Refresh timestamps** forces new reads. Timestamp enrichment runs separately, and zhandu's scanner is unchanged.
 
 See the [viewer guide](zhandu-vis/README.md) for lens meanings, cache compatibility, controls, performance limits, and build/test instructions. [Companion CI](https://github.com/zhanxw/zhandu/actions/workflows/vis.yml) covers Linux, macOS, and Windows separately from the terminal program.
+
+## Headless cache updates
+
+With zhandu 0.8.0 or newer, update the saved scan without a terminal:
+
+```sh
+zhandu /path/to/directory --scan-only
+```
+
+The command exits after saving the snapshot. It uses the normal cache, scan exclusions,
+filesystem boundary options and journal refresh where supported. Progress goes to stderr.
+Use `--cache-db PATH` for a custom database and `--no-journal` to force a full walk.
+`--json` remains a fresh report and does not update the cache; it cannot be combined
+with `--scan-only`. Exit codes: 0 complete, 2 incomplete, 1 failure, 130 cancelled.
+Incomplete scans retain the previous complete snapshot; cancelled scans do not replace it.
+Concurrent headless scans for the same database/root/options are rejected by an OS file lock.
+Small `.scan-*.lock` files beside the database can remain after exit; the OS lock is released.
+
+Run it from a scheduler or append `&` in a Unix shell. The viewer detects committed
+snapshot updates every five seconds and keeps the old graph visible until its replacement
+is ready. Directory navigation is restored by path, falling back to a surviving ancestor.
+
+To enable a **Rescan filesystem** button, install both programs and run:
+
+```sh
+zhandu-vis --allow-rescan
+```
+
+This invokes `zhandu --scan-only` in a child process for the selected saved root with its
+saved exclusions and filesystem boundary setting. Owner/size display filters do not narrow
+the scan. The scanner is found beside the viewer or on PATH; `--scanner /path/to/zhandu`
+overrides it. Only one viewer-launched scan runs at a time. Stopping the viewer stops its
+child scan; run `--scan-only` separately for an independent background job.
+Remote listeners also require `--allow-rescan`; authenticated viewers can then request scans.

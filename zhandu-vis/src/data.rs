@@ -22,7 +22,7 @@ pub fn default_database() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     base.map(|p| p.join("zhandu/scans.sqlite3"))
 }
-fn decode(bytes: Vec<u8>) -> Result<OsString> {
+pub fn decode(bytes: Vec<u8>) -> Result<OsString> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt;
@@ -44,6 +44,21 @@ fn decode(bytes: Vec<u8>) -> Result<OsString> {
         ))
     }
 }
+fn encode_path(path: &Path) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        path.as_os_str().as_bytes().to_vec()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        path.as_os_str()
+            .encode_wide()
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    }
+}
 fn source(path: &Path) -> Result<Connection> {
     let c = Connection::open_with_flags(
         path,
@@ -62,6 +77,8 @@ fn source(path: &Path) -> Result<Connection> {
 pub struct Snapshot {
     pub id: i64,
     pub root: String,
+    pub scope_key: String,
+    pub generation: String,
     pub saved: i64,
     pub started: i64,
     pub errors: i64,
@@ -86,6 +103,8 @@ fn snapshot(c: &Connection, id: i64) -> Result<Snapshot> {
     Ok(Snapshot {
         id,
         root: root_path.to_string_lossy().into_owned(),
+        scope_key: key.to_string(),
+        generation: format!("{started}:{saved}"),
         root_path,
         saved,
         started,
@@ -110,6 +129,28 @@ pub struct Store {
     groups: Vec<serde_json::Value>,
 }
 impl Store {
+    /// Construct arguments only from a validated saved scan, never a browser-supplied path.
+    pub fn rescan_command(
+        database: &Path,
+        id: i64,
+        scanner: &Path,
+    ) -> Result<std::process::Command> {
+        let c = source(database)?;
+        let snap = snapshot(&c, id)?;
+        let key: serde_json::Value = serde_json::from_str(&snap.scope_key)?;
+        let mut command = std::process::Command::new(scanner);
+        command.arg("--scan-only").arg("--cache-db").arg(database);
+        if key[3].as_bool().ok_or("Invalid filesystem option")? {
+            command.arg("--one-file-system");
+        }
+        let excludes: Vec<Vec<u8>> = serde_json::from_value(key[4].clone())?;
+        for name in excludes {
+            command.arg("--exclude").arg(decode(name)?);
+        }
+        command.arg("--").arg(snap.root_path);
+        Ok(command)
+    }
+
     #[cfg(test)]
     pub fn import(path: &Path, id: i64, progress: &dyn Fn(String)) -> Result<Self> {
         Self::import_progress(
@@ -336,6 +377,32 @@ impl Store {
             entry_row,
         )?)
     }
+    pub fn locate(&self, path: &Path) -> Result<i64> {
+        let Ok(relative) = path.strip_prefix(&self.snapshot.root_path) else {
+            return Ok(0);
+        };
+        let mut id = 0;
+        for component in relative.components() {
+            let mut stmt = self
+                .db
+                .prepare("SELECT id,name FROM nodes WHERE parent=? AND is_dir=1")?;
+            let rows =
+                stmt.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Vec<u8>>(1)?)))?;
+            let mut found = None;
+            for row in rows {
+                let (child, name) = row?;
+                if decode(name)? == component.as_os_str() {
+                    found = Some(child);
+                    break;
+                }
+            }
+            match found {
+                Some(child) => id = child,
+                None => break,
+            }
+        }
+        Ok(id)
+    }
     pub fn path(&self, id: i64) -> Result<PathBuf> {
         native_path(&self.db, &self.snapshot, id)
     }
@@ -375,7 +442,7 @@ impl Store {
             }
         }
         Ok(
-            serde_json::json!({"snapshot":self.snapshot,"tree":tree,"breadcrumbs":crumbs,"users":self.users,"groups":self.groups,"files":large,"max_items":MAX_ITEMS,"file_limit":512,"filter":{"kind":self.filter.0,"owner":self.filter.1}}),
+            serde_json::json!({"directory_key":encode_path(&self.path(id)?),"snapshot":self.snapshot,"tree":tree,"breadcrumbs":crumbs,"users":self.users,"groups":self.groups,"files":large,"max_items":MAX_ITEMS,"file_limit":512,"filter":{"kind":self.filter.0,"owner":self.filter.1}}),
         )
     }
     pub fn top_view(

@@ -2,16 +2,17 @@ import {hilbertXY,tileCounts,boundedTree} from './layouts.js';
 const d3=window.viz,$=id=>document.getElementById(id);
 const token=location.hash.slice(1)||sessionStorage.getItem('zhandu-vis-token')||'';if(token)sessionStorage.setItem('zhandu-vis-token',token);history.replaceState(null,'',location.pathname);
 const lenses=[
- ['treemap','Cushioned treemap','Area represents space. Shading separates directory regions.'],
- ['sunburst','Sunburst','Follow directory levels outward; click a segment to explore.'],
- ['icicle','Icicle','Read the hierarchy from top to bottom. Width represents space.'],
- ['packing','Circle packing','Nested circles reveal directory groups. Circle area represents space.'],
- ['voronoi','Voronoi treemap','Weighted polygon areas approximate space. Limited to 40 regions.'],
- ['sankey','Sankey','Follow space from this directory into its children. Ribbon width represents bytes.'],
- ['scatter','Age–size scatter','Large files by live modification age and saved size. Age does not imply disuse.'],
- ['hilbert','Hilbert map','A space-filling curve maps large files into contiguous blocks; each tile represents equal bytes.']
+ ['treemap','Topography','Area represents space. Shading separates directory regions.'],
+ ['sunburst','Astrolabe','Follow directory levels outward; click a segment to explore.'],
+ ['icicle','Strata','Read the hierarchy from top to bottom. Width represents space.'],
+ ['packing','Constellations','Nested circles reveal directory groups. Circle area represents space.'],
+ ['voronoi','Cell Map','Weighted polygon areas approximate space. Limited to 40 regions.'],
+ ['sankey','Storage River','Follow space from this directory into its children. Ribbon width represents bytes.'],
+ ['scatter','Fossils & Dust','Large files by live modification age and saved size. Age does not imply disuse.'],
+ ['hilbert','Block Tapestry','A space-filling curve maps large files into contiguous blocks; each tile represents equal bytes.']
 ];
-let lens='treemap',data=null,node=0,generation=0,worker=null,resizeTimer,paused=false,pending=null,activeMetadata=false,submissions=Promise.resolve();
+const lensSubtitles={treemap:'Van Wijk 3D-Cushioned Treemap',sunburst:'Zoomable Radial Sunburst',icicle:'Icicle / Flame Cross-Section',packing:'Zoomable Circle Packing',voronoi:'Weighted Voronoi Treemap',sankey:'Alluvial / Sankey Flow Diagram',scatter:'Age × Size Log-Scatter Plot',hilbert:'Hilbert Space-Filling Curve'};
+let lens='treemap',data=null,node=0,generation=0,worker=null,resizeTimer,paused=false,pending=null,activeMetadata=false,submissions=Promise.resolve(),loading=false,checking=false,replacing=false;
 const palette=['#86bf9e','#d9b56d','#74aeb8','#c18b79','#a79ac7','#9fc775','#d29db2','#77a6d1'];
 const color=e=>e.id<0?'#52645e':palette[Math.abs(e.id)%palette.length];
 const metric=()=>$('metric').value;
@@ -19,9 +20,9 @@ const size=n=>{if(!n)return '0 B';const i=Math.min(5,Math.floor(Math.log(n)/Math
 function status(text,error=false){$('status').textContent=text;$('status').classList.toggle('error',error);}
 async function api(path,options={}){const r=await fetch('/api/'+path,{...options,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});const j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j;}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function roots(){const snapshots=await api('snapshots');const previous=$('snapshot').value;$('snapshot').replaceChildren();for(const s of snapshots){const o=new Option(`${s.root} · ${new Date(s.saved*1000).toLocaleString()}${s.errors?' · incomplete':''}`,s.id);$('snapshot').add(o);}if([...$('snapshot').options].some(o=>o.value===previous))$('snapshot').value=previous;if(!snapshots.length)throw Error('No saved scans. Run zhandu, finish a scan, then reopen this viewer.');}
-async function load(refresh=false,refreshMetadata=false){const g=++generation;pending=null;status('Loading view…');$('chart').style.opacity='.45';try {
- const request={snapshot:Number($('snapshot').value),node,kind:$('kind').value,owner:$('owner').value.trim(),metric:metric(),files:['scatter','hilbert'].includes(lens),metadata:lens==='scatter',refresh_metadata:refreshMetadata,refresh,top:$('scope').value==='top'};
+async function roots(snapshots=null){snapshots??=await api('snapshots');const previous=$('snapshot').value;$('snapshot').replaceChildren();for(const s of snapshots){const o=new Option(`${s.root} · ${new Date(s.saved*1000).toLocaleString()}${s.errors?' · incomplete':''}`,s.id);$('snapshot').add(o);}if([...$('snapshot').options].some(o=>o.value===previous))$('snapshot').value=previous;if(!snapshots.length)throw Error('No saved scans. Run zhandu, finish a scan, then reopen this viewer.');}
+async function load(refresh=false,refreshMetadata=false,background=false){const g=++generation;loading=true;replacing=background;pending=null;status(background?'Updated snapshot found · preparing replacement…':'Loading view…');if(!background)$('chart').style.opacity='.45';try {
+ const request={directory_key:data&&node===data.tree.id?data.directory_key:null,preserve_path:refresh,snapshot:Number($('snapshot').value),node,kind:$('kind').value,owner:$('owner').value.trim(),metric:metric(),files:['scatter','hilbert'].includes(lens),metadata:lens==='scatter',refresh_metadata:refreshMetadata,refresh,top:$('scope').value==='top'};
  activeMetadata=request.metadata;
  // Serialize submissions so a late HTTP request cannot supersede a newer click.
  const submit=submissions.catch(()=>{}).then(()=>g===generation?api('view',{method:'POST',body:JSON.stringify(request)}):null);
@@ -30,13 +31,13 @@ async function load(refresh=false,refreshMetadata=false){const g=++generation;pe
  let revision=-1;
  while(g===generation){const s=await api('result');if(g!==generation)return;if(s.id>job.id){throw Error('Another view replaced this request. Select Refresh to reload.');}if(s.id===job.id){
   status(paused?'Visual updates paused · background processing continues':s.progress+(s.metadata_progress?' · '+s.metadata_progress:''));
-  if(s.preview && s.revision!==revision){revision=s.revision;present(s.preview);}
+  if(s.preview && s.revision!==revision){revision=s.revision;if(!background||!s.preview.preview)present(s.preview);}
   if(s.result){activeMetadata=false;if(s.result.error)throw Error(s.result.error);present(s.result.data);if(!paused)status('Saved snapshot · read-only');
    if((lens==='scatter'&&!request.metadata&&!data?.timestamps_enabled)||(lens==='hilbert'&&!request.files&&!request.top)){load();}break;
   }
  }await sleep(250);}
- }catch(e){if(g===generation){status(e.message,true);}}finally{if(g===generation)$('chart').style.opacity='1';}}
-function navigate(id){if(id<0 || data?.preview)return;node=id;load();}
+ }catch(e){if(g===generation){status(e.message,true);}}finally{if(g===generation){loading=false;replacing=false;$('chart').style.opacity='1';}}}
+function navigate(id){if(id<0 || data?.preview)return;if(replacing){status('Preparing updated snapshot · directory navigation resumes when ready');return;}node=id;load();}
 function timestampControl(enabled,priority=null){
  const g=generation;
  submissions=submissions.catch(()=>{}).then(()=>g===generation?api('metadata',{method:'POST',body:JSON.stringify({enabled,priority})}):null).catch(e=>{if(g===generation)status(e.message,true);});
@@ -44,25 +45,27 @@ function timestampControl(enabled,priority=null){
 function setLens(key){
  const previous=lens;lens=key;
  for(const b of $('lenses').children)b.setAttribute('aria-pressed',b.dataset.lens===key);
- if(data?.preview){
+ if(replacing){
+  render();activeMetadata=key==='scatter';timestampControl(key==='scatter');
+ }else if(data?.preview){
   render();activeMetadata=key==='scatter';
   if(previous==='scatter'||key==='scatter')timestampControl(key==='scatter');
  }else if(activeMetadata&&key!=='scatter'){
   timestampControl(false);if(data)render();load();
  }else if(data&&!['scatter','hilbert'].includes(key)){render();}else{if(data)render();load();}
 }
-for(const [key,label] of lenses){const b=document.createElement('button');b.textContent=label;b.dataset.lens=key;b.setAttribute('aria-pressed',key===lens);b.onclick=()=>setLens(key);$('lenses').append(b);}
+for(const [key,label] of lenses){const b=document.createElement('button');const name=document.createElement('span'),detail=document.createElement('small');name.textContent=label;detail.textContent=lensSubtitles[key];b.append(name,detail);b.dataset.lens=key;b.setAttribute('aria-pressed',key===lens);b.onclick=()=>setLens(key);$('lenses').append(b);}
 $('refresh-times').onclick=()=>load(false,true);
 $('scope').onchange=()=>load();
-$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume visual updates':'Pause visual updates';$('pause').setAttribute('aria-pressed',paused);if(!paused&&pending){data=pending;pending=null;render();status(data.preview?'Preview · background processing continues':'Saved snapshot · read-only');}};
-function present(value){if(paused){pending=value;return;}data=value;$('chart').style.opacity='1';render();}
-$('snapshot').onchange=()=>{node=0;load(true);};$('metric').onchange=()=>load();$('kind').onchange=()=>{$('owner-label').hidden=$('apply').hidden=$('kind').value==='all';$('owner').value='';updateOwners();if($('kind').value==='all')load();};$('apply').onclick=()=>load();$('owner').onkeydown=e=>{if(e.key==='Enter')load();};$('refresh').onclick=async()=>{try{await roots();node=0;await load(true);}catch(e){status(e.message,true);}};
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume visual updates':'Pause visual updates';$('pause').setAttribute('aria-pressed',paused);if(!paused&&pending){data=pending;if(!data.preview)node=data.tree.id;pending=null;render();status(data.preview?'Preview · background processing continues':'Saved snapshot · read-only');}};
+function present(value){if(paused){pending=value;return;}data=value;if(!value.preview)node=value.tree.id;$('chart').style.opacity='1';render();}
+$('snapshot').onchange=()=>{node=0;load();};$('metric').onchange=()=>load();$('kind').onchange=()=>{$('owner-label').hidden=$('apply').hidden=$('kind').value==='all';$('owner').value='';updateOwners();if($('kind').value==='all')load();};$('apply').onclick=()=>load();$('owner').onkeydown=e=>{if(e.key==='Enter')load();};$('refresh').onclick=async()=>{try{await roots();await load(true,false,true);}catch(e){status(e.message,true);}};
 function updateOwners(){if(!data)return;const list=$('kind').value==='gid'?data.groups:data.users;$('owners').replaceChildren(...list.map(o=>new Option(`${o.id} · ${size(o.bytes)}`,o.id)));}
-function tooltip(event,e){const t=$('tooltip');t.textContent=`${e.path||e.name}\n${size(e[metric()])} · ${e.count.toLocaleString()} entries${e.directory?(data.preview?'\nNavigation available after indexing':'\nClick to explore'):''}${e.metadata_state==='unavailable'?'\nTimestamp unavailable':e.modified==null&&lens==='scatter'?'\nWaiting for timestamp':''}${e.modified!=null?'\nModified (live): '+new Date(e.modified*1000).toLocaleString():''}`;t.hidden=false;t.style.left=Math.min(event.clientX+12,innerWidth-350)+'px';t.style.top=Math.min(event.clientY+12,innerHeight-120)+'px';}
-function marks(selection,access=d=>d.data){selection.attr('class','mark').on('mousemove',(ev,d)=>tooltip(ev,access(d))).on('mouseleave',()=>$('tooltip').hidden=true).on('click',(_,d)=>{const e=access(d);if(e.directory)navigate(e.id);else if(lens==='scatter'&&e.modified==null&&e.metadata_state!=='unavailable'){timestampControl(true,e.id);status('Prioritized '+e.name+' · active filesystem calls finish first');}});selection.append('title').text(d=>`${access(d).name}: ${size(access(d)[metric()])}`);return selection;}
-function render(){if(!data)return;$('refresh-times').hidden=lens!=='scatter';if(worker){worker.terminate();worker=null;}$('tooltip').hidden=true;const [,title,description]=lenses.find(l=>l[0]===lens);$('lens-title').textContent=title;$('description').textContent=description;
+function tooltip(event,e){const t=$('tooltip');t.textContent=`${e.path||e.name}\n${size(e[metric()])} · ${e.count.toLocaleString()} entries${e.directory?(data.preview?'\nNavigation available after indexing':'\nClick to explore'):''}${e.metadata_state==='unavailable'?'\nTimestamp unavailable':e.modified==null&&lens==='scatter'?'\nWaiting for timestamp':''}${e.modified!=null?'\nModified (live): '+new Date(e.modified*1000).toLocaleString():''}`;t.hidden=false;const box=t.getBoundingClientRect();t.style.left=Math.max(8,Math.min(event.clientX+12,innerWidth-box.width-8))+'px';t.style.top=Math.max(8,Math.min(event.clientY+12,innerHeight-box.height-8))+'px';}
+function marks(selection,access=d=>d.data){selection.attr('class','mark').on('mousemove',(ev,d)=>tooltip(ev,access(d))).on('mouseleave',()=>$('tooltip').hidden=true).on('click',(_,d)=>{const e=access(d);if(e.directory)navigate(e.id);else if(lens==='scatter'&&e.modified==null&&e.metadata_state!=='unavailable'){timestampControl(true,e.id);status('Prioritized '+e.name+' · active filesystem calls finish first');}});selection.append('title').text(d=>`${access(d).path||access(d).name}: ${size(access(d)[metric()])}`);return selection;}
+function render(){if(!data)return;$('refresh-times').hidden=lens!=='scatter';if(worker){worker.terminate();worker=null;}$('tooltip').hidden=true;const [,title,description]=lenses.find(l=>l[0]===lens);$('lens-title').textContent=title;$('lens-subtitle').textContent=lensSubtitles[lens];$('description').textContent=description;
  $('total').textContent=size(data.tree[metric()]);$('total-label').textContent=`${metric()} in ${data.top?'selected files':'this view'}`;
- $('snapshot-info').textContent=`Saved ${new Date(data.snapshot.saved*1000).toLocaleString()} · ${data.snapshot.errors?`INCOMPLETE: ${data.snapshot.errors} scan errors`:'Completed scan'} · Filter: ${data.filter.kind==='all'?'All owners':(data.filter.kind==='uid'?'User ':'Group ')+data.filter.owner} · Owner IDs are from the cache. Refresh reads the latest saved scan, not live scan progress.`;
+ $('snapshot-info').textContent=`Saved ${new Date(data.snapshot.saved*1000).toLocaleString()} · ${data.snapshot.errors?`INCOMPLETE: ${data.snapshot.errors} scan errors`:'Completed scan'} · Filter: ${data.filter.kind==='all'?'All owners':(data.filter.kind==='uid'?'User ':'Group ')+data.filter.owner} · Owner IDs are from the cache. Saved snapshots are checked every 5 seconds. Rescan filesystem updates disk usage; timestamps are refreshed separately.`;
  if(data.preview)$('snapshot-info').textContent+=` Preview · ${data.processed.toLocaleString()} entries processed · ${data.selection_complete?'largest-file selection complete; preparing full exploration':'largest files found so far; selection may change'}. Directory navigation becomes available when indexing finishes.`;
  $('breadcrumbs').replaceChildren();data.breadcrumbs.forEach((c,i)=>{if(i){const s=document.createElement('span');s.textContent='/';$('breadcrumbs').append(s);}const b=document.createElement('button');b.disabled=!!data.preview;b.textContent=c.name;b.onclick=()=>navigate(c.id);$('breadcrumbs').append(b);});updateOwners();
  const entries=['scatter','hilbert'].includes(lens)?data.files:(data.tree.children.length?data.tree.children:[data.tree]);
@@ -140,4 +143,19 @@ function topCoverage(){const percent=data.scope_bytes?100*data.tree[metric()]/da
 function fileCoverage(){if(data.top)return topCoverage();const bytes=data.files.reduce((s,e)=>s+e[metric()],0);return `Largest ${data.files.length} files represent ${data.tree[metric()]?(100*bytes/data.tree[metric()]).toFixed(1):0}% of this view; selection capped at 512.`;}
 function short(s,n){n=Math.max(4,Math.floor(n));return s.length>n?s.slice(0,n-1)+'…':s;}
 window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(render,150);});
+async function checkUpdates(){
+ if(checking)return;checking=true;
+ try{
+  const scan=await api('rescan');$('rescan').disabled=!scan.enabled||scan.running;
+  $('rescan').title=scan.enabled?'Scan this saved root using zhandu --scan-only':'Start zhandu-vis with --allow-rescan to enable';
+  $('rescan').textContent=scan.running?'Scanning filesystem…':'Rescan filesystem';$('scan-status').textContent=scan.message;
+  if(data&&!loading&&!paused){
+   const snapshots=await api('snapshots');
+   const next=snapshots.find(s=>s.scope_key===data.snapshot.scope_key);
+   if(next&&next.generation!==data.snapshot.generation){await roots(snapshots);$('snapshot').value=String(next.id);await load(true,false,true);}
+  }
+ }catch(e){$('scan-status').textContent=e.message;}finally{checking=false;}
+}
+$('rescan').onclick=async()=>{try{$('rescan').disabled=true;await api('rescan',{method:'POST',body:JSON.stringify({snapshot:Number($('snapshot').value)})});await checkUpdates();}catch(e){$('scan-status').textContent=e.message;$('rescan').disabled=false;}};
+setInterval(checkUpdates,5000);checkUpdates();
 try{await roots();await load();}catch(e){status(e.message,true);}

@@ -10,3 +10,5 @@ pub mod ui;
 
 #[cfg(test)]
 mod scan_benchmark;
+
+pub use session::scan_only;

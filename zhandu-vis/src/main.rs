@@ -28,6 +28,12 @@ struct Args {
     /// Listening port; 0 chooses an available port
     #[arg(long, default_value_t = 0)]
     port: u16,
+    /// Allow the authenticated Rescan filesystem button to run zhandu --scan-only
+    #[arg(long)]
+    allow_rescan: bool,
+    /// Scanner executable (default: sibling zhandu, then zhandu on PATH)
+    #[arg(long, requires = "allow_rescan")]
+    scanner: Option<PathBuf>,
     /// Print the URL without opening a browser
     #[arg(long)]
     no_open: bool,
@@ -35,6 +41,10 @@ struct Args {
 #[derive(Deserialize)]
 struct ViewRequest {
     snapshot: i64,
+    #[serde(default)]
+    preserve_path: bool,
+    #[serde(default)]
+    directory_key: Option<Vec<u8>>,
     #[serde(default)]
     node: i64,
     #[serde(default = "all")]
@@ -204,7 +214,14 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     }
                 };
                 let result = (|| -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
-                    let r = job.request;
+                    let mut r = job.request;
+                    let restore = if let Some(key) = r.directory_key.take() {
+                        Some(PathBuf::from(data::decode(key)?))
+                    } else if r.preserve_path {
+                        store.as_ref().and_then(|s| s.path(r.node).ok())
+                    } else {
+                        None
+                    };
                     let cancelled = || shared.lock().unwrap().id != job.id;
                     if cancelled() {
                         return Err("Request superseded".into());
@@ -244,7 +261,6 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         }
                     };
                     if r.refresh || store.as_ref().is_none_or(|s| s.snapshot.id != r.snapshot) {
-                        store = None;
                         worker_interrupts.lock().unwrap().clear();
                         store = Some(data::Store::import_progress(
                             &path,
@@ -254,7 +270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                             &r.kind,
                             &r.owner,
                             &|value, db, snapshot| {
-                                if r.node == 0 {
+                                if r.node == 0 && !r.preserve_path {
                                     let plan = data::metadata_plan(db, snapshot, &value).ok();
                                     publish(value, plan);
                                 }
@@ -271,6 +287,9 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     let s = store.as_mut().unwrap();
                     if cancelled() {
                         return Err("Request superseded".into());
+                    }
+                    if let Some(path) = restore {
+                        r.node = s.locate(&path)?;
                     }
                     s.filter(&r.kind, &r.owner, &update)?;
                     update("Preparing directory navigation and selected-file paths".into());
@@ -304,7 +323,9 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 }
             }
         })?;
-    println!("zhandu-vis: {url}\nSource cache is read-only. Press Ctrl-C to stop.");
+    println!(
+        "zhandu-vis: {url}\nViewer reads the cache without modifying it. Filesystem rescans require --allow-rescan. Press Ctrl-C to stop."
+    );
     if !address.ip().is_loopback() {
         println!(
             "Listening on {address}. For remote access, use the server's reachable IP or hostname with port {} and the same #token. HTTP is unencrypted; use a trusted network or an SSH tunnel.",
@@ -324,8 +345,34 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             handle.interrupt();
         }
     })?;
+    let scanner = args.scanner.unwrap_or_else(|| {
+        let name = if cfg!(windows) {
+            "zhandu.exe"
+        } else {
+            "zhandu"
+        };
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|p| p.join(name)))
+            .filter(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from(name))
+    });
+    let mut rescan: Option<std::process::Child> = None;
+    let mut rescan_message = String::new();
     let mut next = 0;
     while running.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some(child) = &mut rescan {
+            match child.try_wait() {
+                Ok(Some(code)) => {
+                    rescan_message = match code.code() { Some(0) => "Scan complete; saved snapshot updated".into(), Some(2) => "Scan incomplete; partial snapshot saved, previous complete snapshot retained".into(), _ => format!("Scan failed ({code}); previous snapshot retained. See terminal output.") };
+                    rescan = None;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    rescan_message = format!("Cannot check scan: {e}");
+                }
+            }
+        }
         let Some(mut request) = server.recv_timeout(std::time::Duration::from_millis(100))? else {
             continue;
         };
@@ -364,6 +411,11 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 "text/html; charset=utf-8",
                 include_bytes!("../web/index.html").to_vec(),
             ),
+            ("GET", "/favicon.svg") => (
+                200,
+                "image/svg+xml",
+                include_bytes!("../web/favicon.svg").to_vec(),
+            ),
             ("GET", "/app.js") => (
                 200,
                 "text/javascript",
@@ -393,6 +445,61 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     serde_json::to_vec(&json!({"error":e.to_string()}))?,
                 ),
             },
+            ("GET", "/api/rescan") => (
+                200,
+                "application/json",
+                serde_json::to_vec(
+                    &json!({"enabled":args.allow_rescan,"running":rescan.is_some(),"message":rescan_message}),
+                )?,
+            ),
+            ("POST", "/api/rescan") => {
+                use std::io::Read;
+                let mut body = Vec::new();
+                let parsed = request
+                    .as_reader()
+                    .take(1025)
+                    .read_to_end(&mut body)
+                    .ok()
+                    .and_then(|_| serde_json::from_slice::<Value>(&body).ok());
+                if !args.allow_rescan {
+                    (403,"application/json",br#"{"error":"Restart zhandu-vis with --allow-rescan to enable filesystem scans"}"#.to_vec())
+                } else if rescan.is_some() {
+                    (
+                        409,
+                        "application/json",
+                        br#"{"error":"A filesystem scan is already running"}"#.to_vec(),
+                    )
+                } else if body.len() <= 1024
+                    && let Some(id) = parsed.and_then(|v| v["snapshot"].as_i64())
+                {
+                    let child =
+                        data::Store::rescan_command(&database, id, &scanner).and_then(|mut c| {
+                            c.stdin(std::process::Stdio::null())
+                                .stdout(std::process::Stdio::null());
+                            Ok(c.spawn()?)
+                        });
+                    match child {
+                        Ok(child) => {
+                            rescan = Some(child);
+                            rescan_message = "Scanning filesystem in background…".into();
+                            (202, "application/json", br#"{"ok":true}"#.to_vec())
+                        }
+                        Err(e) => (
+                            400,
+                            "application/json",
+                            serde_json::to_vec(
+                                &json!({"error":format!("Cannot start zhandu --scan-only: {e}. Install zhandu 0.8.0 or newer, or use --scanner PATH.")}),
+                            )?,
+                        ),
+                    }
+                } else {
+                    (
+                        400,
+                        "application/json",
+                        br#"{"error":"Invalid scan request"}"#.to_vec(),
+                    )
+                }
+            }
             ("GET", "/api/result") => {
                 let s = state.lock().unwrap();
                 (
@@ -511,6 +618,10 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             ),
         };
         respond(request, status, mime, body);
+    }
+    if let Some(mut child) = rescan {
+        let _ = child.kill();
+        let _ = child.wait();
     }
     state.lock().unwrap().id = u64::MAX;
     send.close();

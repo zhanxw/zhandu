@@ -1,12 +1,12 @@
 # zhandu-vis
 
-A separate, read-only browser companion for zhandu. Eight lenses explore saved disk-usage scans with directory navigation, user/group filters, and allocated/apparent sizes. No changes to zhandu's scanner, cache schema, executable, or dependencies are required.
+A separate, read-only browser companion for zhandu. Eight lenses explore saved disk-usage scans with directory navigation, user/group filters, and allocated/apparent sizes. Viewing existing caches remains read-only. Optional filesystem rescans use a separate zhandu 0.8.0+ process; no scanning logic runs in the viewer.
 
 [![Terminal and eight-lens browser introduction](https://raw.githubusercontent.com/zhanxw/zhandu/main/docs/demo/zhandu-intro.gif)](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-intro.mp4)
 
 [Watch the 14-second introduction](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-intro.mp4). Synthetic sample data; file sizes are illustrative.
 
-[GitHub release and binaries](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.3) · [crates.io](https://crates.io/crates/zhandu-vis)
+[GitHub release and binaries](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.2.0) · [crates.io](https://crates.io/crates/zhandu-vis)
 
 ## Install and run
 
@@ -40,7 +40,7 @@ $env:ZHANDU_VIS_VERSION='v0.1.0'; irm https://raw.githubusercontent.com/zhanxw/z
 
 Unset `ZHANDU_VIS_VERSION` before upgrading to the latest (`unset ZHANDU_VIS_VERSION` in a Unix shell; `Remove-Item Env:ZHANDU_VIS_VERSION` in PowerShell). Full tags such as `zhandu-vis-v0.1.0` are also accepted. Latest-version discovery uses the GitHub API; if it is rate-limited, retry later or pin a known version.
 
-Prebuilt targets: Linux x64 (glibc 2.35+) and ARM64 (glibc 2.39+), macOS Intel and Apple Silicon, and Windows x64. Alpine/musl and other Windows architectures need a source build. You can also [download an archive manually](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.3). The terminal program and companion have separate installers and upgrade independently.
+Prebuilt targets: Linux x64 (glibc 2.35+) and ARM64 (glibc 2.39+), macOS Intel and Apple Silicon, and Windows x64. Alpine/musl and other Windows architectures need a source build. You can also [download an archive manually](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.2.0). The terminal program and companion have separate installers and upgrade independently.
 
 Alternatively, install or upgrade with Rust 1.89+:
 
@@ -148,7 +148,7 @@ The table provides exact cached sizes for the selected scope even where layout a
 
 This is an **independent Cargo package** with its own lockfile and build output. Installing or running zhandu does not build, start, or load the viewer. The viewer is not linked into the main executable and adds no scanner dependencies.
 
-The viewer opens the source SQLite database **read-only**, copies 4,096 entries at a time into a private temporary database, and closes the source after import. Each source read transaction is limited to one batch; imports yield between batches and verify snapshot generation to avoid mixing scans. If zhandu replaces a snapshot during import, refresh to retry.
+The viewer opens the source SQLite database **read-only**, copies 4,096 entries at a time into a private temporary database, and closes the source after import. Each source read transaction is limited to one batch; imports yield between batches and verify snapshot generation to avoid mixing scans. If a snapshot changes during import, the old graph remains usable; periodic snapshot checks retry the import.
 
 All indexing, owner filtering, aggregation, sorting, and visualization queries use the private copy. Ctrl-C interrupts active SQLite work and cancels pending requests, waiting at most 250 ms for the data worker. The private copy is normally removed during shutdown; temporary files can remain if a worker cannot finish within that grace period or after forced termination. The viewer does not create indexes, change journal mode, or migrate the source cache.
 
@@ -195,3 +195,48 @@ The frontend bundle is checked in. To change visualization dependencies, update 
 The introduction combines the existing terminal recording with a real browser walkthrough of all eight lenses, an owner filter, and directory navigation. See [recording and composition instructions](../docs/demo/README.md). It uses only synthetic data, without revealing personal filesystem contents.
 
 The responsiveness regression uses a debug-only metadata delay to verify lens switching while filesystem workers are occupied, latest-request replacement, and rejection of stale results. Release binaries contain no delay hook.
+
+## Refreshing disk usage
+
+The viewer checks for newer committed snapshots every five seconds while visual updates
+are enabled. It imports the replacement into a new private database while retaining the
+current graph. Navigation is restored by directory path (or the nearest surviving ancestor),
+not by node ID. Size measure, owner filter and selected lens are retained. Incomplete
+snapshots are labeled; the previous complete snapshot remains selectable.
+
+Run `zhandu PATH --scan-only` to update the shared cache without a terminal. With a custom
+database, use matching `zhandu --cache-db PATH` and `zhandu-vis --database PATH` options.
+**Reload saved scan** rereads the cache; it does not walk the filesystem.
+
+To enable the separate **Rescan filesystem** button:
+
+```sh
+zhandu-vis --allow-rescan
+# Optional explicit scanner executable:
+zhandu-vis --allow-rescan --scanner /path/to/zhandu
+```
+
+Install/upgrade both executables using their separate one-line installers. zhandu 0.8.0+
+is required for rescans. The viewer checks for a sibling scanner, then uses PATH. The
+button scans the entire selected saved root with its original exclusions and filesystem
+boundary, regardless of the directory or owner filter currently shown. Only one child scan
+runs at a time, with progress in the terminal. Stopping the viewer terminates its child scan;
+independent `--scan-only` jobs are unaffected. Scanning is opt-in even for localhost and
+remote listeners: enabling it permits authenticated clients to start scans of saved roots.
+No arbitrary filesystem path or shell command is accepted from the browser.
+
+Full file paths are included in hover tooltips and native titles, including during previews.
+Paths are computed from cached directory ancestry, without extra filesystem reads.
+
+Lens names use a short title with a smaller technical subtitle:
+
+| Name | Technical subtitle |
+| --- | --- |
+| Cell Map | Weighted Voronoi Treemap |
+| Topography | Van Wijk 3D-Cushioned Treemap |
+| Astrolabe | Zoomable Radial Sunburst |
+| Strata | Icicle / Flame Cross-Section |
+| Fossils & Dust | Age × Size Log-Scatter Plot |
+| Block Tapestry | Hilbert Space-Filling Curve |
+| Storage River | Alluvial / Sankey Flow Diagram |
+| Constellations | Zoomable Circle Packing |

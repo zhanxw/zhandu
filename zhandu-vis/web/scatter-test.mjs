@@ -48,7 +48,7 @@ try {
  assert.ok(await page.locator('#chart circle[data-state="pending"]').count(),'explicit refresh reused cached timestamps');
  if(process.env.VIS_SCREENSHOTS)await page.screenshot({path:path.join(process.env.VIS_SCREENSHOTS,'scatter-pending.png'),fullPage:true});
  await page.click('[data-lens="sankey"]');
- await page.waitForFunction(()=>document.querySelector('#lens-title').textContent==='Sankey'&&document.querySelector('#status').textContent.includes('Saved snapshot'),null,{timeout:1500});
+ await page.waitForFunction(()=>document.querySelector('#lens-title').textContent==='Storage River'&&document.querySelector('#status').textContent.includes('Saved snapshot'),null,{timeout:1500});
  assert.deepEqual(errors,[]);
  console.log('PASS: immediate cached-size marks/axis, per-file updates despite a slow first file, stable size axis, unavailable counts, cached revisits, explicit refresh, lens switching');
 } finally {

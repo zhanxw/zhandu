@@ -1,12 +1,12 @@
 [package]
 name = "zhandu-vis"
-version = "0.1.3"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Read-only browser visualizations for zhandu scan caches"
 repository = "https://github.com/zhanxw/zhandu"
 license = "MIT"
-include = ["/src/**", "/web/app.js", "/web/layouts.js", "/web/voronoi-worker.js", "/web/vendor.js", "/web/index.html", "/web/style.css", "/README.md", "/BENCHMARK.md", "/RELEASE_NOTES.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md", "/Cargo.toml", "/Cargo.lock"]
+include = ["/src/**", "/web/app.js", "/web/layouts.js", "/web/voronoi-worker.js", "/web/vendor.js", "/web/index.html", "/web/style.css", "/web/favicon.svg", "/README.md", "/BENCHMARK.md", "/RELEASE_NOTES.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md", "/Cargo.toml", "/Cargo.lock"]
 
 [dependencies]
 clap = { version = "4.5", features = ["derive"] }
