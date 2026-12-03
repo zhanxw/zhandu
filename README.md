@@ -293,16 +293,16 @@ If a runner change prevents a tagged release from building, dispatch the build w
 
 [zhandu-vis](zhandu-vis/README.md) is an independent executable in this repository. It opens your saved scans in a local browser dashboard with **cushioned treemap, sunburst, icicle, circle packing, Voronoi treemap, Sankey, age–size scatter, and Hilbert map** lenses.
 
-**Availability:** build the companion from source for now. The existing installers and v0.7.0 release install **zhandu only**; zhandu-vis has not been published to crates.io or included in a tagged binary release.
+Install or upgrade the companion separately:
 
 ```sh
-git clone https://github.com/zhanxw/zhandu.git
-cd zhandu
-cargo install --locked --path zhandu-vis
+cargo install zhandu-vis --locked
 zhandu-vis
 ```
 
-If you already have a checkout, update it with `git pull --ff-only` and repeat the `cargo install` command to upgrade. Rust 1.89+ is required; Node.js is not needed to build or run the companion.
+Without Cargo, download a [zhandu-vis binary archive](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.0), verify its checksum, extract it, and run the executable. Builds cover Linux x64/ARM64, macOS Intel/Apple Silicon, and Windows x64. The existing zhandu installers continue to install the terminal program only.
+
+For a repository checkout, use `cargo install --locked --path zhandu-vis` instead. Rust 1.89+ is required for source builds; Node.js is not needed to build or run the companion.
 
 Finish a scan in zhandu first. The viewer discovers the default database and offers saved roots, allocated/apparent size, and user/group ID or SID filters. Click directories to explore and use breadcrumbs to go back. Use `zhandu-vis --database PATH` for a custom cache, or `--no-open` to print the local URL without opening a browser.
 

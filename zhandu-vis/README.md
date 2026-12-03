@@ -2,29 +2,32 @@
 
 A separate, read-only browser companion for zhandu. Eight lenses explore saved disk-usage scans with directory navigation, user/group filters, and allocated/apparent sizes. No changes to zhandu's scanner, cache schema, executable, or dependencies are required.
 
-[![Terminal and eight-lens browser introduction](../docs/demo/zhandu-intro.gif)](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-intro.mp4)
+[![Terminal and eight-lens browser introduction](https://raw.githubusercontent.com/zhanxw/zhandu/main/docs/demo/zhandu-intro.gif)](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-intro.mp4)
 
 [Watch the 14-second introduction](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-intro.mp4). Synthetic sample data; file sizes are illustrative.
 
-**Source preview:** not yet published to crates.io or included in the existing zhandu binary installer. Build from this repository using the commands below.
+[GitHub release and binaries](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.0) · [crates.io](https://crates.io/crates/zhandu-vis)
 
 ## Install and run
 
-Clone the repository if needed, then enter its root:
+Install or upgrade with Rust 1.89+:
+
+```sh
+cargo install zhandu-vis --locked
+zhandu-vis
+```
+
+Without Cargo, download the archive for your platform from the [GitHub release](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.0), verify it against `SHA256SUMS`, extract it, and run `zhandu-vis` (`zhandu-vis.exe` on Windows). To upgrade, stop the viewer and replace the executable with the new version.
+
+Prebuilt targets: Linux x64 (glibc 2.35+) and ARM64 (glibc 2.39+), macOS Intel and Apple Silicon, and Windows x64. The archives include the frontend and dependency licenses. The existing zhandu shell/PowerShell installers install the terminal program only; they do not install this companion.
+
+For a source checkout:
 
 ```sh
 git clone https://github.com/zhanxw/zhandu.git
 cd zhandu
-```
-
-Install the separate executable:
-
-```sh
 cargo install --locked --path zhandu-vis
-zhandu-vis
 ```
-
-To upgrade an existing checkout, run `git pull --ff-only`, then repeat the install command.
 
 The browser opens automatically. The platform's default zhandu cache is discovered automatically:
 

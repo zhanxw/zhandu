@@ -1,6 +1,8 @@
 name: zhandu-vis
 on:
   push:
+    branches: [main]
+    tags: ['zhandu-vis-v*']
     paths: ['zhandu-vis/**', '.github/workflows/vis.yml']
   pull_request:
     paths: ['zhandu-vis/**', '.github/workflows/vis.yml']
@@ -12,9 +14,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15, windows-2022]
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -22,18 +34,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           components: rustfmt, clippy
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
       - run: cargo fmt --manifest-path zhandu-vis/Cargo.toml --check
       - run: cargo clippy --locked --manifest-path zhandu-vis/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --manifest-path zhandu-vis/Cargo.toml
       - run: cargo build --locked --release --manifest-path zhandu-vis/Cargo.toml
       - uses: actions/setup-node@v4
-        if: runner.os == 'Linux'
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: zhandu-vis/web/package-lock.json
       - name: Frontend and browser tests
-        if: runner.os == 'Linux'
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
-          npm ci --ignore-scripts --prefix zhandu-vis/web
+          for attempt in 1 2 3; do
+            if npm ci --ignore-scripts --no-audit --no-fund --fetch-retries=3 --fetch-timeout=60000 --prefix zhandu-vis/web; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 10
+          done
           npm run build --prefix zhandu-vis/web
           git diff --exit-code -- zhandu-vis/web/vendor.js
           npm test --prefix zhandu-vis/web
@@ -44,15 +65,39 @@ jobs:
           cd ..
           python3 scripts/test_network.py target/release/zhandu-vis
       - name: Million-file bounded-data smoke test
-        if: runner.os == 'Linux'
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: python3 zhandu-vis/scripts/benchmark.py zhandu-vis/target/release/zhandu-vis --files 1000000
+      - name: Package native binary
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/zhandu-vis-v') && github.ref_name || '' }}
+        run: python zhandu-vis/scripts/package.py ${{ matrix.target }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: zhandu-vis-${{ runner.os }}
-          path: |
-            zhandu-vis/target/release/zhandu-vis
-            zhandu-vis/target/release/zhandu-vis.exe
-            zhandu-vis/LICENSE
-            zhandu-vis/THIRD_PARTY_NOTICES.md
-            zhandu-vis/README.md
+          name: zhandu-vis-${{ matrix.target }}
+          path: zhandu-vis/dist/*
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/zhandu-vis-v') && github.event_name == 'push'
+    needs: companion
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: zhandu-vis-*
+          merge-multiple: true
+          path: zhandu-vis/dist
+      - name: Publish companion release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python zhandu-vis/scripts/publish_release.py
