@@ -30,10 +30,10 @@ Run the same command again to upgrade. Downloads are verified against the releas
 
 On macOS/Linux the default destination is `~/.local/bin`. If it is not already on your PATH, add `export PATH="$HOME/.local/bin:$PATH"` to your shell configuration (`~/.zshrc` or `~/.bashrc`) and run it in your current terminal. Windows installs to `%LOCALAPPDATA%\zhandu\bin` and adds it to your user and current PowerShell PATH.
 
-Set `ZHANDU_INSTALL_DIR` to choose another destination, or `ZHANDU_VERSION` to pin a release such as `v0.6.1`:
+Set `ZHANDU_INSTALL_DIR` to choose another destination, or `ZHANDU_VERSION` to pin a release such as `v0.7.0`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/zhanxw/zhandu/main/install.sh | ZHANDU_VERSION=v0.6.1 sh
+curl -fsSL https://raw.githubusercontent.com/zhanxw/zhandu/main/install.sh | ZHANDU_VERSION=v0.7.0 sh
 ```
 
 Linux binaries require glibc 2.35+ on x64 or 2.39+ on ARM64; Alpine/musl needs a source build. Other Windows architectures are not included in the binary installer.

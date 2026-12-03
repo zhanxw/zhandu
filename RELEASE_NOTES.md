@@ -1,15 +1,47 @@
-**zhandu v0.6.1** adds human-readable sizes to JSON output, addressing [#1](https://github.com/zhanxw/zhandu/issues/1).
+**zhandu v0.7.0** improves scanner performance and memory use while preserving user/group accounting and deterministic hard-link attribution.
+
+- Batch live ownership updates by owner before propagating totals to ancestor directories, including cached-preview refreshes.
+- Read regular-file metadata in bulk on macOS, including UID/GID, with a portable fallback. Unix fallback reads resolve filenames relative to an open parent directory.
+- Reduce empty owner-map storage: the measured node size falls from 224 to 184 bytes. Directory owner maps allocate lazily.
+- Choose workers conservatively: macOS performance cores when available, at most two workers on macOS non-local mounts and detected Linux rotational disks, and an eight-worker ceiling. `--threads` overrides automatic selection.
+- Avoid ownership updates for unchanged cached metadata. Cache refresh still validates every entry; journal-based subtree skipping is not included.
+- Provide repeatable Linux/Windows GitHub Actions benchmarks, raw samples, and one-line installers that also support upgrades.
+
+### Measured results
+
+Warm-cache fixtures with 30,000 files and eight workers:
+
+- macOS CLI scans: **1.15–2.06× faster** across wide, sibling and nested layouts.
+- Linux CLI scans: **1.10–1.39× faster**, with lower peak RSS. Nested cached live processing improved **1.66×**.
+- Windows CLI speed: approximately unchanged (slightly slower medians), with **5–9% lower peak working set**. Live-consumer improvements were modest.
+
+These are workload-specific measurements on the documented machines. Live-consumer timings exclude terminal rendering and SQLite I/O. See the [performance notes](https://github.com/zhanxw/zhandu/blob/v0.7.0/PERFORMANCE.md) and [Linux/Windows report](https://github.com/zhanxw/zhandu/blob/v0.7.0/docs/performance/2026-12-03-actions/README.md) for full methodology, memory results and limitations.
+
+### Library API
+
+`Node.owners` now uses `OwnerMap`, a lazily allocated map, instead of an inline `HashMap`. Library callers constructing nodes can use `Default::default()` or convert an existing map with `.into()`. This public type change is the reason for the minor-version bump.
+
+### Install or upgrade
+
+With Cargo (Rust 1.89 or newer):
 
 ```sh
-zhandu PATH --json --human-readable
+cargo install zhandu --locked
 ```
 
-- Include `allocated_human` and `apparent_human` strings in totals, directory self-usage, user/group totals, and child entries.
-- Use binary units such as `1.0 KiB`, `234.0 MiB`, and `2.0 GiB`, matching the TUI.
-- Retain exact numeric byte and inode counts. Default JSON output, filters, and sorting remain unchanged.
-- Require `--json` when using `--human-readable`.
+Without Cargo, macOS/Linux:
 
-Install/update with `cargo install zhandu --locked` (Rust 1.89 or newer).
+```sh
+curl -fsSL https://raw.githubusercontent.com/zhanxw/zhandu/main/install.sh | sh
+```
+
+Windows x64 PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/zhanxw/zhandu/main/install.ps1 | iex
+```
+
+Run the same command again for future upgrades.
 
 ## Downloads
 
