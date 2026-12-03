@@ -1,4 +1,4 @@
-**zhandu-vis 0.2.0** adds automatic saved-snapshot detection and an opt-in **Rescan filesystem** button (`--allow-rescan`, requires zhandu 0.8.0+). Updates retain the existing graph during import and restore directories by path. The scanner runs separately with the saved root/exclusions; viewing itself remains read-only.
+**zhandu-vis 0.2.1** adds automatic saved-snapshot detection and an opt-in **Rescan filesystem** button (`--allow-rescan`, requires zhandu 0.8.0+). Updates retain the existing graph during import and restore directories by path. The scanner runs separately with the saved root/exclusions; viewing itself remains read-only.
 
 Preview and completed file tooltips show full paths. Eight friendlier lens names have smaller technical subtitles, and the browser has a new SVG favicon.
 

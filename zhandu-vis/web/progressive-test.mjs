@@ -21,7 +21,7 @@ try {
  await page.click('#pause');
  const frozen=await page.locator('#total').textContent();
  await page.click('[data-lens="icicle"]');
- assert.equal(await page.locator('#lens-title').textContent(),'Icicle');
+ assert.equal(await page.locator('#lens-title').textContent(),'Strata');
  assert.equal(views,1,'lens change during import restarted work');
  const origin=new URL(url).origin,token=new URL(url).hash.slice(1);
  let final;
