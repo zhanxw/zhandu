@@ -1,0 +1,53 @@
+name: Paired scanner benchmarks
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Baseline commit
+        required: true
+        default: '1c4c5b5ad5dceff7846e60f15adbb8e9dd768080'
+      candidate:
+        description: Optimized commit
+        required: true
+        default: '9f88ad99b0df2023e7ce7e58e7124733fedd40c1'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.baseline }}
+          path: benchmark-before
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.candidate }}
+          path: benchmark-after
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Build and benchmark both revisions on the same runner
+        run: python scripts/benchmark_actions.py benchmark-before benchmark-after --output benchmark-results/actions
+      - name: Preserve raw samples and instrumentation
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: benchmarks-${{ matrix.os }}
+          path: benchmark-results/actions/
+          if-no-files-found: warn
+          retention-days: 90
