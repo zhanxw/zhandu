@@ -37,7 +37,40 @@ zhandu-vis --database /path/to/scans.sqlite3
 zhandu-vis --no-open --port 6174
 ```
 
-Finish a scan in zhandu first if the cache does not exist. The viewer supports current **schema version 3**, on the OS that produced the cache. Unsupported versions are rejected without migrations. An available loopback port is chosen by default. The complete printed URL contains a per-launch access token; browser reloads retain it for the current tab, and use that URL when opening another tab. No frontend CDN, Node.js installation, or network access is needed at runtime or for a normal Cargo build.
+Finish a scan in zhandu first if the cache does not exist. The viewer supports current **schema version 3**, on the OS that produced the cache. Unsupported versions are rejected without migrations. The default bind address is `127.0.0.1` (localhost), with an available port chosen automatically. The complete printed URL contains a per-launch access token; browser reloads retain it for the current tab, and use that URL when opening another tab. No frontend CDN, Node.js installation, or network access is needed at runtime or for a normal Cargo build.
+
+## Remote access and bind addresses
+
+The default is local access only. To listen on all IPv4 interfaces:
+
+```sh
+zhandu-vis --host 0.0.0.0 --port 6174 --no-open
+```
+
+On another computer, open `http://SERVER_IP:6174/#TOKEN`, replacing `SERVER_IP` with the server's reachable IP or hostname and `TOKEN` with the full token printed at startup. **Keep the token when changing the address.** `0.0.0.0` is a bind address, not an address to enter on the remote computer. The printed browser URL uses `127.0.0.1` for local access; without `--no-open`, that local URL still opens automatically on the server.
+
+`--host` accepts an IPv4 address, an IPv6 address, or `localhost` (equivalent to `127.0.0.1`):
+
+```sh
+zhandu-vis --host 192.168.1.20 --port 6174 --no-open
+zhandu-vis --host :: --port 6174 --no-open
+```
+
+For IPv6, use bracketed browser addresses, for example `http://[2001:db8::20]:6174/#TOKEN`. IPv6 wildcard dual-stack behavior depends on the operating system; use `0.0.0.0` when IPv4 access is required. Firewalls must permit the chosen port.
+
+Every data API still requires the per-launch bearer token. Network listeners accept valid server IP/hostname authorities on the listening port, and requests with an Origin header must match the request's HTTP origin. There is no permissive CORS setting. The token grants access to scan paths and ownership data; it is not a multi-user account system. All tabs share one viewer worker/current result.
+
+The built-in server uses **unencrypted HTTP**. Use direct binding on a trusted network, or keep the default bind and use SSH for remote access:
+
+```sh
+# On the server:
+zhandu-vis --no-open --port 6174
+
+# On your computer:
+ssh -L 6174:127.0.0.1:6174 user@server
+```
+
+Open the printed `http://127.0.0.1:6174/#TOKEN` URL on your computer. No `--host 0.0.0.0` is needed for the tunnel. TLS termination and forwarded-host/origin rewriting by reverse proxies are not configured automatically.
 
 ## Explore
 
@@ -91,6 +124,7 @@ cargo build --locked --release --manifest-path zhandu-vis/Cargo.toml
 npm ci --prefix zhandu-vis/web
 npm test --prefix zhandu-vis/web
 node zhandu-vis/web/browser-test.mjs
+python3 zhandu-vis/scripts/test_network.py zhandu-vis/target/release/zhandu-vis
 python3 zhandu-vis/scripts/benchmark.py zhandu-vis/target/release/zhandu-vis --files 1000000
 ```
 

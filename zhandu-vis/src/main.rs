@@ -3,6 +3,7 @@ use clap::Parser;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::PathBuf,
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -18,7 +19,10 @@ struct Args {
     /// Existing zhandu scan database (defaults to the platform's zhandu cache)
     #[arg(long)]
     database: Option<PathBuf>,
-    /// Loopback port; 0 chooses an available port
+    /// Bind IP address (or localhost); use 0.0.0.0 for all IPv4 interfaces
+    #[arg(long, default_value = "127.0.0.1", value_parser = parse_host)]
+    host: IpAddr,
+    /// Listening port; 0 chooses an available port
     #[arg(long, default_value_t = 0)]
     port: u16,
     /// Print the URL without opening a browser
@@ -58,6 +62,79 @@ struct State {
     progress: String,
     result: Option<Value>,
 }
+fn parse_host(value: &str) -> Result<IpAddr, String> {
+    if value.eq_ignore_ascii_case("localhost") {
+        Ok(Ipv4Addr::LOCALHOST.into())
+    } else {
+        value
+            .parse()
+            .map_err(|_| "Use an IPv4/IPv6 bind address or localhost".into())
+    }
+}
+
+fn browser_address(mut address: SocketAddr) -> SocketAddr {
+    if address.ip().is_unspecified() {
+        address.set_ip(if address.is_ipv4() {
+            Ipv4Addr::LOCALHOST.into()
+        } else {
+            Ipv6Addr::LOCALHOST.into()
+        });
+    }
+    address
+}
+
+// A wildcard listener must accept the LAN IP/hostname used by the browser, not
+// the non-routable bind address. Tokens still protect every data API. Restrict
+// loopback listeners to loopback authorities to retain DNS-rebinding protection.
+fn request_origin_allowed(address: SocketAddr, host: Option<&str>, origin: Option<&str>) -> bool {
+    let Some(host) = host else {
+        return false;
+    };
+    let authority = if host.starts_with('[') {
+        host.parse::<SocketAddr>()
+            .ok()
+            .or_else(|| {
+                host.strip_prefix('[')?
+                    .strip_suffix(']')?
+                    .parse::<Ipv6Addr>()
+                    .ok()
+                    .map(|ip| SocketAddr::new(ip.into(), 80))
+            })
+            .map(|a| (a.ip().to_string(), a.port()))
+    } else {
+        let (name, port) = host.rsplit_once(':').unwrap_or((host, "80"));
+        let valid_name = !name.is_empty()
+            && name.len() <= 253
+            && name.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            });
+        if valid_name {
+            port.parse::<u16>().ok().map(|p| (name.to_owned(), p))
+        } else {
+            None
+        }
+    };
+    let Some((name, port)) = authority else {
+        return false;
+    };
+    if port != address.port() {
+        return false;
+    }
+    if address.ip().is_loopback()
+        && !name.eq_ignore_ascii_case("localhost")
+        && name.parse::<IpAddr>().ok() != Some(address.ip())
+    {
+        return false;
+    }
+    origin.is_none_or(|value| value.eq_ignore_ascii_case(&format!("http://{host}")))
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args = Args::parse();
     let database = args
@@ -71,12 +148,12 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             database.display()
         )
     })?;
-    let server = Server::http(("127.0.0.1", args.port))?;
+    let server = Server::http(SocketAddr::new(args.host, args.port))?;
     let address = server
         .server_addr()
         .to_ip()
-        .ok_or("Missing loopback address")?;
-    let origin = format!("http://{address}");
+        .ok_or("Missing listening address")?;
+    let origin = format!("http://{}", browser_address(address));
     let mut random = [0u8; 32];
     getrandom::fill(&mut random).map_err(|e| format!("Random token: {e}"))?;
     let token: String = random.iter().map(|b| format!("{b:02x}")).collect();
@@ -129,6 +206,12 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         })?;
     println!("zhandu-vis: {url}\nSource cache is read-only. Press Ctrl-C to stop.");
+    if !address.ip().is_loopback() {
+        println!(
+            "Listening on {address}. For remote access, use the server's reachable IP or hostname with port {} and the same #token. HTTP is unencrypted; use a trusted network or an SSH tunnel.",
+            address.port()
+        );
+    }
     if !args.no_open {
         open_browser(&url);
     }
@@ -147,14 +230,12 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .find(|h| h.field.equiv(name))
                 .map(|h| h.value.as_str())
         };
-        if header("Host") != Some(address.to_string().as_str())
-            || header("Origin").is_some_and(|v| v != origin)
-        {
+        if !request_origin_allowed(address, header("Host"), header("Origin")) {
             respond(
                 request,
                 403,
                 "application/json",
-                br#"{"error":"Loopback origin required"}"#.to_vec(),
+                br#"{"error":"Valid host and same origin required"}"#.to_vec(),
             );
             continue;
         }
@@ -299,5 +380,98 @@ fn open_browser(url: &str) {
         .spawn();
     if let Err(e) = result {
         eprintln!("Could not open browser ({e}); open the printed URL manually.");
+    }
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+    #[test]
+    fn host_defaults_and_browser_urls() {
+        assert_eq!(
+            Args::try_parse_from(["zhandu-vis"]).unwrap().host,
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
+        assert_eq!(
+            parse_host("localhost").unwrap(),
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
+        assert!(parse_host("https://server").is_err());
+        assert_eq!(
+            browser_address("0.0.0.0:6174".parse().unwrap()).to_string(),
+            "127.0.0.1:6174"
+        );
+        assert_eq!(
+            browser_address("[::]:6174".parse().unwrap()).to_string(),
+            "[::1]:6174"
+        );
+    }
+    #[test]
+    fn loopback_rejects_foreign_hosts_and_origins() {
+        let bind = "127.0.0.1:6174".parse().unwrap();
+        assert!(request_origin_allowed(
+            bind,
+            Some("localhost:6174"),
+            Some("http://localhost:6174")
+        ));
+        assert!(!request_origin_allowed(
+            bind,
+            Some("evil.example:6174"),
+            None
+        ));
+        assert!(!request_origin_allowed(
+            bind,
+            Some("127.0.0.1:6174"),
+            Some("https://evil.example")
+        ));
+    }
+    #[test]
+    fn network_hosts_require_valid_authority_and_same_origin() {
+        let bind = "0.0.0.0:6174".parse().unwrap();
+        for host in [
+            "192.168.1.12:6174",
+            "disk-server.local:6174",
+            "localhost:6174",
+        ] {
+            assert!(request_origin_allowed(
+                bind,
+                Some(host),
+                Some(&format!("http://{host}"))
+            ));
+            assert!(request_origin_allowed(bind, Some(host), None));
+            assert!(!request_origin_allowed(
+                bind,
+                Some(host),
+                Some("http://elsewhere:6174")
+            ));
+        }
+        for host in [
+            "server:80",
+            "user@server:6174",
+            "server/path:6174",
+            "server:6174/",
+            "server:6174#x",
+            "server:6174,evil",
+            "-bad:6174",
+            "",
+        ] {
+            assert!(!request_origin_allowed(bind, Some(host), None), "{host}");
+        }
+        assert!(request_origin_allowed(
+            "[::]:80".parse().unwrap(),
+            Some("[::1]"),
+            Some("http://[::1]")
+        ));
+        assert!(!request_origin_allowed(bind, None, None));
+        assert!(!request_origin_allowed(
+            bind,
+            Some("server:6174"),
+            Some("null")
+        ));
+        assert!(request_origin_allowed(
+            "[::]:6174".parse().unwrap(),
+            Some("[2001:db8::1]:6174"),
+            Some("http://[2001:db8::1]:6174")
+        ));
     }
 }

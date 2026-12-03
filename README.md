@@ -306,6 +306,14 @@ If you already have a checkout, update it with `git pull --ff-only` and repeat t
 
 Finish a scan in zhandu first. The viewer discovers the default database and offers saved roots, allocated/apparent size, and user/group ID or SID filters. Click directories to explore and use breadcrumbs to go back. Use `zhandu-vis --database PATH` for a custom cache, or `--no-open` to print the local URL without opening a browser.
 
+Localhost (`127.0.0.1`) remains the default. For access from another computer on a trusted network:
+
+```sh
+zhandu-vis --host 0.0.0.0 --port 6174 --no-open
+```
+
+Open `http://SERVER_IP:6174/#TOKEN` on the other computer, using the token printed by the viewer. All data APIs retain token authentication. The built-in server uses unencrypted HTTP; see the [remote-access guide](zhandu-vis/README.md#remote-access-and-bind-addresses) for SSH tunneling and IPv6 details.
+
 The source cache is read-only. All indexing and filtering run in a private temporary database. Small entries are grouped as **Other**, preserving their bytes in totals; only a bounded number of shapes reach the browser. The scatter lens reads live timestamps for at most 512 large files on two viewer-owned workers. No code or dependencies are added to zhandu's scanning path, although simultaneously running processes still share machine resources.
 
 Local synthetic tests with **one million files** imported in **4.1–4.9 seconds**, with approximately **74–76 MiB sampled peak viewer RSS**. These are macOS ARM64 measurements, not cross-platform guarantees; see the [methodology and limits](zhandu-vis/BENCHMARK.md).

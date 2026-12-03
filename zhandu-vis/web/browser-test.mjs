@@ -9,7 +9,7 @@ const dir=path.dirname(fileURLToPath(import.meta.url)),temp=mkdtempSync(path.joi
 const binary=process.env.VIS_BINARY||path.join(dir,'../target/release/zhandu-vis'+(process.platform==='win32'?'.exe':''));
 const db=path.join(temp,'demo.sqlite3');
 execFileSync(process.env.PYTHON||'python3',[path.join(dir,'../scripts/fixture.py'),db,'--files','600','--directories','8','--live']);
-const before=readFileSync(db);const server=spawn(binary,['--database',db,'--no-open']);
+const before=readFileSync(db);const server=spawn(binary,['--database',db,'--no-open',...(process.env.VIS_HOST?['--host',process.env.VIS_HOST]:[])]);
 server.stderr.on('data',d=>process.stderr.write(d));
 let browser;
 try {
