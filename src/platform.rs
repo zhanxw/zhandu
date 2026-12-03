@@ -2,7 +2,7 @@
 use crate::model::{Usage, display_name};
 use std::{io, path::Path};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EntryMetadata {
     pub dev: u64,
     pub ino: u64,
@@ -67,3 +67,36 @@ mod windows;
 pub(crate) use windows::{metadata_from_file, read_metadata};
 #[cfg(windows)]
 pub use windows::{owner_identifier, owner_name, resolve_owner};
+
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
+
+/// Resolve child metadata relative to an open parent, avoiding repeated ancestor
+/// path lookups (especially expensive in deep trees and on network filesystems).
+#[cfg(unix)]
+pub(crate) fn metadata_at(
+    parent: &std::fs::File,
+    name: &std::ffi::OsStr,
+) -> io::Result<EntryMetadata> {
+    use rustix::fs::{AtFlags, FileType, statat};
+    let st = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    // Stat field widths differ between Linux, macOS and other Unix targets.
+    #[allow(clippy::unnecessary_cast)]
+    Ok(EntryMetadata {
+        dev: st.st_dev as u64,
+        ino: st.st_ino as u64,
+        nlink: st.st_nlink as u64,
+        uid: st.st_uid,
+        gid: st.st_gid,
+        is_dir: FileType::from_raw_mode(st.st_mode) == FileType::Directory,
+        is_symlink: FileType::from_raw_mode(st.st_mode) == FileType::Symlink,
+        usage: Usage {
+            allocated: (st.st_blocks as u64).saturating_mul(512),
+            apparent: st.st_size as u64,
+            inodes: 1,
+        },
+    })
+}
+
+mod workers;
+pub use workers::recommended as recommended_threads;

@@ -19,6 +19,7 @@ ctrlc = "3"
 rusqlite = { version = "0.41", features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]
+libc = "0.2"
 uzers = "0.12"
 rustix = { version = "1", features = ["fs"] }
 

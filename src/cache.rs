@@ -320,7 +320,7 @@ impl Cache {
                 shared_link: row.get(9).map_err(error)?,
                 own,
                 total: own,
-                owners: HashMap::new(),
+                owners: Default::default(),
             };
             tree.nodes.push(node);
             if let Some(parent) = parent {

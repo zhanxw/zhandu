@@ -17,6 +17,7 @@ use std::{
 const METADATA_BATCH: usize = 64;
 const PARALLEL_METADATA_THRESHOLD: usize = 256;
 const MAX_ERRORS: usize = 100;
+type OwnerTotals = HashMap<(u32, u32), Usage>;
 
 #[derive(Clone, Debug)]
 pub struct ScanOptions {
@@ -86,43 +87,71 @@ fn read_directory(path: &PathBuf, id: usize, context: &Context<'_>) -> Directory
     if context.progress.is_cancelled() {
         return batch;
     }
+    #[cfg(target_os = "macos")]
+    let bulk = crate::platform::macos::read_directory(path, context.progress).ok();
+    #[cfg(not(target_os = "macos"))]
+    let bulk: Option<Vec<(OsString, EntryMetadata)>> = None;
+    #[cfg(unix)]
+    let parent_file = if bulk.is_none() {
+        fs::File::open(path).ok()
+    } else {
+        None
+    };
     let mut names = Vec::new();
-    match fs::read_dir(path) {
-        Err(error) => batch.error(format!("{}: {error}", display_name(path.as_os_str()))),
-        Ok(entries) => {
-            for entry in entries {
-                if context.progress.is_cancelled() {
-                    break;
-                }
-                match entry {
-                    Err(error) => {
-                        batch.error(format!("{}: {error}", display_name(path.as_os_str())))
+    if bulk.is_none() {
+        match fs::read_dir(path) {
+            Err(error) => batch.error(format!("{}: {error}", display_name(path.as_os_str()))),
+            Ok(entries) => {
+                for entry in entries {
+                    if context.progress.is_cancelled() {
+                        break;
                     }
-                    Ok(entry) => {
-                        // Read the name only. Metadata below supplies the file type too.
-                        let name = entry.file_name();
-                        if !context.options.excludes.contains(&name) {
-                            names.push(name);
+                    match entry {
+                        Err(error) => {
+                            batch.error(format!("{}: {error}", display_name(path.as_os_str())))
+                        }
+                        Ok(entry) => {
+                            // Read the name only. Metadata below supplies the file type too.
+                            let name = entry.file_name();
+                            if !context.options.excludes.contains(&name) {
+                                names.push(name);
+                            }
                         }
                     }
                 }
             }
         }
     }
-    let parallel = context.options.threads > 1 && names.len() >= PARALLEL_METADATA_THRESHOLD;
+    let mut entries: Vec<_> = match bulk {
+        Some(entries) => entries
+            .into_iter()
+            .filter(|(name, _)| !context.options.excludes.contains(name))
+            .map(|(name, metadata)| (name, Some(Ok(metadata))))
+            .collect(),
+        None => names.into_iter().map(|name| (name, None)).collect(),
+    };
+    let parallel = context.options.threads > 1 && entries.len() >= PARALLEL_METADATA_THRESHOLD;
     if parallel {
-        names.par_sort_unstable();
+        entries.par_sort_unstable_by(|a, b| a.0.cmp(&b.0));
     } else {
-        names.sort_unstable();
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     }
-    let mut entries: Vec<_> = names.into_iter().map(|name| (name, None)).collect();
     let inspect = |chunk: &mut [(OsString, Option<io::Result<EntryMetadata>>)]| {
         let mut inspected = 0;
         for (name, result) in chunk.iter_mut() {
             if context.progress.is_cancelled() {
                 break;
             }
-            *result = Some(read_metadata(&path.join(name)));
+            if result.is_none() {
+                #[cfg(unix)]
+                let metadata = match &parent_file {
+                    Some(parent) => crate::platform::metadata_at(parent, name),
+                    None => read_metadata(&path.join(name)),
+                };
+                #[cfg(not(unix))]
+                let metadata = read_metadata(&path.join(name));
+                *result = Some(metadata);
+            }
             inspected += 1;
         }
         context
@@ -277,7 +306,7 @@ fn append_node(
         shared_link,
         own,
         total: own,
-        owners: HashMap::new(),
+        owners: Default::default(),
     });
     if let Some(parent) = parent {
         tree.nodes[parent].children.push(id);
@@ -483,13 +512,31 @@ impl LiveState {
 
     // Merge fresh metadata into the cached preview. Unvisited rows remain visibly
     // stale until the authoritative final tree removes missing entries.
-    fn update_cached(&mut self, tree: &mut Tree, id: usize, metadata: EntryMetadata) {
+    fn update_cached(
+        &mut self,
+        tree: &mut Tree,
+        id: usize,
+        metadata: EntryMetadata,
+    ) -> (OwnerTotals, OwnerTotals) {
         let node = &mut tree.nodes[id];
+        // Cached refresh still reads every file's metadata. If it is unchanged,
+        // there is no ownership delta to allocate or propagate. Do not use this
+        // shortcut for deduplicated hard links, whose attribution can change.
+        if !node.shared_link
+            && node.identity == (metadata.dev, metadata.ino)
+            && node.uid == metadata.uid
+            && node.gid == metadata.gid
+            && node.is_dir == metadata.is_dir
+            && node.is_symlink == metadata.is_symlink
+            && node.own == metadata.usage
+        {
+            return (HashMap::new(), HashMap::new());
+        }
         let keep_children = node.is_dir && metadata.is_dir;
         let removed = if keep_children {
             HashMap::from([((node.uid, node.gid), node.own)])
         } else if node.is_dir {
-            node.owners.clone()
+            (*node.owners).clone()
         } else {
             HashMap::from([((node.uid, node.gid), node.total)])
         };
@@ -543,14 +590,10 @@ impl LiveState {
             node.total = own;
             node.owners.clear();
             if node.is_dir {
-                node.owners = added.clone();
+                node.owners = added.clone().into();
             }
         }
-        let mut parent = node.parent;
-        while let Some(id) = parent {
-            adjust(&mut tree.nodes[id], &removed, &added);
-            parent = tree.nodes[id].parent;
-        }
+        (removed, added)
     }
 
     pub fn start(root: PathBuf, metadata: EntryMetadata) -> (Tree, Self) {
@@ -578,6 +621,9 @@ impl LiveState {
         match event {
             LiveEvent::Entries { parent, entries } => {
                 let parent_id = self.directories[&parent];
+                let mut removed = HashMap::<(u32, u32), Usage>::new();
+                let mut added = HashMap::<(u32, u32), Usage>::new();
+                let mut pending = 0;
                 for (name, metadata) in entries {
                     if self.cached_index.is_some() {
                         let key = (parent_id, name.clone());
@@ -603,7 +649,13 @@ impl LiveState {
                             self.directories
                                 .insert(parent.join(&tree.nodes[id].name), id);
                         }
-                        self.update_cached(tree, id, metadata);
+                        let (old, new) = self.update_cached(tree, id, metadata);
+                        for (owner, usage) in old {
+                            removed.entry(owner).or_default().add(usage);
+                        }
+                        for (owner, usage) in new {
+                            added.entry(owner).or_default().add(usage);
+                        }
                         continue;
                     }
                     let path = metadata.is_dir.then(|| parent.join(&name));
@@ -611,23 +663,37 @@ impl LiveState {
                         append_node(tree, name, metadata, Some(parent_id), &mut self.hard_links);
                     let node = &mut tree.nodes[id];
                     let usage = node.own;
-                    let pending = node.scan.pending;
+                    pending += node.scan.pending;
                     let owner = (node.uid, node.gid);
                     if let Some(path) = path {
                         self.directories.insert(path, id);
                         node.owners.insert(owner, usage);
                     }
-                    // Update only ancestors, keeping all owner/filter views available.
-                    let mut ancestor = Some(parent_id);
-                    while let Some(id) = ancestor {
-                        let node = &mut tree.nodes[id];
-                        node.total.add(usage);
-                        node.scan.pending += pending;
-                        node.owners.entry(owner).or_default().add(usage);
-                        ancestor = node.parent;
+                    added.entry(owner).or_default().add(usage);
+                }
+                // One ancestor traversal per batch, and one map lookup per distinct
+                // owner, rather than one traversal and lookup for every file.
+                let mut ancestor = Some(parent_id);
+                while let Some(id) = ancestor {
+                    let node = &mut tree.nodes[id];
+                    node.scan.pending += pending;
+                    for (&owner, &usage) in &removed {
+                        let sub = |value: &mut Usage| {
+                            value.allocated = value.allocated.saturating_sub(usage.allocated);
+                            value.apparent = value.apparent.saturating_sub(usage.apparent);
+                            value.inodes = value.inodes.saturating_sub(usage.inodes);
+                        };
+                        sub(&mut node.total);
+                        sub(node.owners.entry(owner).or_default());
                     }
+                    for (&owner, &usage) in &added {
+                        node.total.add(usage);
+                        node.owners.entry(owner).or_default().add(usage);
+                    }
+                    ancestor = node.parent;
                 }
             }
+
             LiveEvent::DirectoryFinished {
                 path,
                 count,
@@ -672,6 +738,77 @@ impl LiveState {
 #[cfg(test)]
 mod live_tests {
     use super::*;
+
+    #[test]
+    fn batched_owner_updates_match_single_entry_updates_in_fresh_and_cached_trees() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let root_meta = read_metadata(&root).unwrap();
+        let events = |generation: u32| -> Vec<(OsString, EntryMetadata)> {
+            (0..300)
+                .map(|i| {
+                    let mut metadata = root_meta.clone();
+                    metadata.is_dir = i % 50 == 0;
+                    metadata.ino = 10000 + i as u64;
+                    metadata.nlink = 1;
+                    metadata.uid = (i + generation) % 7;
+                    metadata.gid = (i + generation) % 3;
+                    metadata.usage = Usage {
+                        allocated: (i as u64 + 1) * 512,
+                        apparent: (i as u64 + 1) * (generation as u64 + 1),
+                        inodes: 1,
+                    };
+                    (format!("file-{i}").into(), metadata)
+                })
+                .collect()
+        };
+        for cached in [false, true] {
+            let (mut batched, mut batch_state) = LiveState::start(root.clone(), root_meta.clone());
+            let (mut singles, mut single_state) = LiveState::start(root.clone(), root_meta.clone());
+            if cached {
+                for (tree, state) in [
+                    (&mut batched, &mut batch_state),
+                    (&mut singles, &mut single_state),
+                ] {
+                    state.apply(
+                        tree,
+                        LiveEvent::Entries {
+                            parent: root.clone(),
+                            entries: events(0),
+                        },
+                    );
+                    *state = LiveState::from_cached(tree);
+                }
+            }
+            batch_state.apply(
+                &mut batched,
+                LiveEvent::Entries {
+                    parent: root.clone(),
+                    entries: events(1),
+                },
+            );
+            for entry in events(1) {
+                single_state.apply(
+                    &mut singles,
+                    LiveEvent::Entries {
+                        parent: root.clone(),
+                        entries: vec![entry],
+                    },
+                );
+            }
+            assert_eq!(batched.nodes[0].total, singles.nodes[0].total);
+            assert_eq!(batched.nodes[0].owners, singles.nodes[0].owners);
+            assert_eq!(batched.nodes[0].scan, singles.nodes[0].scan);
+            let before = batched.nodes[0].total;
+            let owners = batched.nodes[0].owners.clone();
+            batched.aggregate();
+            assert_eq!(batched.nodes[0].total, before);
+            // Cached ownership changes may retain zero-valued owner buckets.
+            for (owner, usage) in &batched.nodes[0].owners {
+                assert_eq!(owners.get(owner), Some(usage));
+            }
+        }
+    }
 
     #[test]
     fn changed_root_keeps_preview_until_final_tree_instead_of_merging_wrong_paths() {

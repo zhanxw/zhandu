@@ -67,6 +67,45 @@ impl ScanState {
     }
 }
 
+/// Empty file nodes use one pointer instead of an inline HashMap. Directory
+/// maps are allocated lazily; immutable access to an empty map never allocates.
+#[allow(clippy::box_collection)] // saves the inline map header on every file node
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnerMap(Option<Box<HashMap<(u32, u32), Usage>>>);
+impl OwnerMap {
+    pub fn clear(&mut self) {
+        if let Some(map) = &mut self.0 {
+            map.clear();
+        }
+    }
+}
+impl std::ops::Deref for OwnerMap {
+    type Target = HashMap<(u32, u32), Usage>;
+    fn deref(&self) -> &Self::Target {
+        static EMPTY: std::sync::OnceLock<HashMap<(u32, u32), Usage>> = std::sync::OnceLock::new();
+        self.0
+            .as_deref()
+            .unwrap_or_else(|| EMPTY.get_or_init(HashMap::new))
+    }
+}
+impl std::ops::DerefMut for OwnerMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.get_or_insert_with(Default::default)
+    }
+}
+impl From<HashMap<(u32, u32), Usage>> for OwnerMap {
+    fn from(map: HashMap<(u32, u32), Usage>) -> Self {
+        Self(Some(Box::new(map)))
+    }
+}
+impl<'a> IntoIterator for &'a OwnerMap {
+    type Item = (&'a (u32, u32), &'a Usage);
+    type IntoIter = std::collections::hash_map::Iter<'a, (u32, u32), Usage>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 #[derive(Debug)]
 pub struct Node {
     pub scan: ScanState,
@@ -82,7 +121,7 @@ pub struct Node {
     pub own: Usage,
     pub total: Usage,
     // Only directories allocate this map. Pair keys support combined filters.
-    pub owners: HashMap<(u32, u32), Usage>,
+    pub owners: OwnerMap,
 }
 
 impl Node {
@@ -279,7 +318,7 @@ mod tests {
                     inodes: 1,
                 },
                 total: Usage::default(),
-                owners: HashMap::new(),
+                owners: Default::default(),
             }
         }
         let mut tree = Tree {

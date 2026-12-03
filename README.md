@@ -217,17 +217,19 @@ When piping output, use `--json`; interactive mode requires terminal input and o
 
 ## Performance
 
-Directory traversal and file metadata retrieval share a fixed-size Rayon work-stealing pool. Large directories use 64-entry metadata batches; small directories avoid extra scheduling overhead. The default is the available CPU count capped at eight workers, configurable with `--threads` (1–256). Compact metadata records, batched progress counters, and deterministic bottom-up ownership aggregation preserve accurate group/user filtering.
+Directory traversal and file metadata retrieval share a fixed-size Rayon work-stealing pool. macOS reads regular-file metadata in bulk, including UID/GID; Unix fallback reads resolve names relative to the parent directory. Live ownership updates propagate once per batch, and file nodes avoid inline empty owner maps. Sorted depth-first construction preserves deterministic hard-link attribution.
 
-After studying parallel-disk-usage, the scheduler was changed to handle flat folders efficiently. On this macOS ARM64 machine, paired seven-run warm-cache benchmarks with 30,000 files and eight workers measured:
+Automatic concurrency is capped at eight workers, using macOS performance cores when available. Detected Linux rotational disks and macOS non-local mounts use at most two workers. Use `--threads` (1–256) to override these conservative defaults.
 
-| Layout | Before | After | Before / after | System du |
+Paired seven-run warm-cache benchmarks on macOS ARM64, against zhandu revision `1c4c5b5`, with 30,000 files and eight workers:
+
+| Layout | Before | After | Speedup | Peak RSS, before → after |
 | --- | ---: | ---: | ---: | ---: |
-| One folder, 30,000 files | 122.9 ms | 58.8 ms | 2.09× | 47.3 ms |
-| 300 sibling folders × 100 files | 41.9 ms | 42.5 ms | 0.99× | 47.3 ms |
-| 80 nested folders × 375 files | 218.1 ms | 85.8 ms | 2.54× | 43.1 ms |
+| One folder × 30,000 files | 63.4 ms | 55.2 ms | 1.15× | 22.0 → 20.2 MiB |
+| 300 sibling folders × 100 files | 42.7 ms | 25.3 ms | 1.69× | 21.2 → 19.5 MiB |
+| 100 nested folders × 300 files | 109.5 ms | 53.2 ms | 2.06× | 22.0 → 18.4 MiB |
 
-Before/after ownership reports matched, and allocated totals matched system `du`. These are local workload-specific measurements. See [PERFORMANCE.md](PERFORMANCE.md) for source references, memory tradeoffs, exact methodology, and baseline comparison commands.
+Live-consumer benchmarks also improved by about 2× on sibling and nested fixtures, including cached-preview refresh. Those measurements exclude terminal painting and SQLite I/O. Ownership reports matched the baseline and allocated totals matched system `du`; these are workload-specific results, not cross-platform performance guarantees. Cache refresh still validates every file; journal-based skipping is deferred. See [PERFORMANCE.md](PERFORMANCE.md) for methodology, raw samples, implementation details, limitations and historical measurements.
 
 Reproduce with Python 3:
 

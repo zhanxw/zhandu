@@ -1,4 +1,61 @@
-# Performance changes inspired by parallel-disk-usage
+# Scanner performance
+
+## December 3, 2026: changes informed by dfdu
+
+Reviewed [dfdu at b904121](https://github.com/jordond/dfdu/tree/b904121bb4032bb37d6ba7eb512d42e6fe622293). The measurements below compare zhandu against **zhandu commit `1c4c5b5ad5dceff7846e60f15adbb8e9dd768080`**, not against dfdu. Changes were developed in the recommended order:
+
+1. **Batch live ownership updates.** Accumulate additions/removals by `(uid, gid)` within each live event, then visit ancestors once per batch. This applies to fresh scans and cached previews. Unchanged cached entries still receive fresh metadata reads but require no ownership updates. Multi-owner and directory-to-file transitions retain their accounting behavior.
+2. **Native metadata reads.** macOS uses `getattrlistbulk` with a reusable 128 KiB buffer and explicitly requests UID/GID, device/inode, link count, logical size and allocated size. Regular files need no per-file stat when all attributes are present. Directories, symlinks, special files and incomplete records use descriptor-relative `statat`. Parsing checks lengths and offsets without unaligned pointer dereferences. Enumeration or parsing failure retries the directory with the portable reader before publishing any results. Unix fallback metadata reads are relative to an open parent descriptor. Windows retains its existing handle/security metadata implementation; this patch does not add MFT scanning or Linux raw `getdents64` blocks.
+3. **Smaller file nodes.** Empty owner maps take one pointer instead of an inline hash-map header. On this ARM64 build, `Node` shrinks from 224 to 184 bytes (40 bytes, 17.9%). Directory maps allocate lazily. This does not claim dfdu's 56-byte node layout: zhandu still keeps per-owner totals, names, navigation and scan-completeness data. Peak RSS includes scan records, allocation overhead and other state, so it falls by less than 17.9%.
+4. **Conservative automatic workers.** Keep the eight-worker ceiling. On macOS, use performance-core count when available and cap non-local mounts at two workers. On Linux, detected rotational devices use at most two workers, including partitions whose queue information lives on the parent device. Unknown storage and Windows retain the CPU-based default. `--threads` bypasses all automatic selection. These are conservative heuristics, not measured HDD/network optima.
+5. **Journal-assisted scan skipping: deferred.** Full metadata validation remains the safe fallback. The existing cache has no durable volume journal checkpoint, gap/overflow detection or retained per-entry link metadata for incremental reconstruction. Directory mtime alone cannot detect in-place content or ownership changes; cached deduplicated hard links also cannot simply be reused after deletions. A future implementation needs platform journal adapters, transactional checkpoint storage, identity/permission validation, hard-link reconstruction, and gap/rename/ownership tests before unchanged subtrees can be trusted. No directories are skipped based on timestamps in this patch.
+
+### Paired benchmarks
+
+macOS ARM64, APFS temporary files, 30,000 regular files of 4 KiB per layout, seven repetitions after warmup, randomized order, no cache flushing. Same Rust toolchain and release settings for both revisions. Explicit eight-worker comparisons isolate scanner changes from automatic worker selection. CLI measurements include process startup, ownership aggregation and JSON output; peak RSS is a separate execution. Raw results, hashes, all samples and 1/4/8-worker measurements are in [docs/performance/2026-12-03](docs/performance/2026-12-03).
+
+| Layout | Before | After | Speedup | Peak RSS, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| One folder × 30,000 files | 63.4 ms | 55.2 ms | 1.15× | 22.0 → 20.2 MiB |
+| 300 sibling folders × 100 files | 42.7 ms | 25.3 ms | 1.69× | 21.2 → 19.5 MiB |
+| 100 nested folders × 300 files | 109.5 ms | 53.2 ms | 2.06× | 22.0 → 18.4 MiB |
+
+All before/after JSON accounting fields matched; allocated totals also matched system `du`. At one worker, the wide-directory scan improved from 127.7 to 54.7 ms. These results show why metadata batching can matter more than adding threads.
+
+The separate live harness runs the scanner and consumes bounded updates into a live tree, followed by authoritative tree construction. Cached mode includes preview indexing and metadata refresh, but excludes the initial fixture scan. It verifies final live totals/owners against the authoritative result. It does **not** measure terminal painting, SQLite loading/writing, or unchanged-subtree skipping.
+
+| Live consumer workload | Before | After | Speedup |
+| --- | ---: | ---: | ---: |
+| 100 sibling folders × 300 files, fresh | 36.8 ms | 18.3 ms | 2.02× |
+| 100 sibling folders × 300 files, cached | 45.6 ms | 22.2 ms | 2.05× |
+| 100 nested folders × 300 files, fresh | 113.2 ms | 51.1 ms | 2.22× |
+| 100 nested folders × 300 files, cached | 121.1 ms | 56.4 ms | 2.15× |
+
+First live updates on these nested/sibling fixtures remained around 1 ms fresh and 6 ms with cached indexing. The bulk backend still drains a directory before scheduling children; a very wide directory can delay its first published update. Filesystem-cache state, layout and background load affect timings. Fixtures use one real owner; mixed-owner correctness is tested synthetically. Cold-cache, HDD, network, million-file and Linux/Windows timing improvements are not established by these measurements.
+
+### Reproduce and validate
+
+Save a baseline release binary before changing the checkout, then run:
+
+```sh
+cargo build --release --locked
+python3 scripts/benchmark.py target/release/zhandu --baseline /path/to/before --directories 1 --files-per-dir 30000 --output benchmark-results/wide.json
+python3 scripts/benchmark.py target/release/zhandu --baseline /path/to/before --directories 300 --files-per-dir 100 --output benchmark-results/siblings.json
+python3 scripts/benchmark.py target/release/zhandu --baseline /path/to/before --directories 100 --files-per-dir 300 --deep --output benchmark-results/deep.json
+```
+
+For live benchmarks, build `src/scan_benchmark.rs` into each revision's library test executable with `cargo test --release --lib --no-run`. For the older revision, copy that harness into its `src` directory and append `#[cfg(test)] mod scan_benchmark;` to its `lib.rs`. Save both reported test executables. Then:
+
+```sh
+python3 scripts/benchmark_live.py /path/to/after-test-executable /path/to/before-test-executable --deep --output benchmark-results/live-deep.json
+python3 scripts/benchmark_live.py /path/to/after-test-executable /path/to/before-test-executable --output benchmark-results/live-siblings.json
+```
+
+Validation includes the full Rust suite, Clippy with warnings denied, a release build, and real PTY smoke tests. New tests compare bulk records to ordinary metadata (including resource forks, sparse files, hard links, symlinks, Unicode/control names, and multiple buffer fills), reject malformed records, check mixed-owner batched updates against single-entry updates and recomputation, and exercise worker selection. The ignored performance harness is run explicitly by the benchmark script.
+
+---
+
+# Historical: performance changes inspired by parallel-disk-usage
 
 Assessed and implemented October 27, 2026. Upstream source inspected at commit `c30e46f16478800d3304264fb9a49bebef9db5c6` (package version 0.24.0). Measurements below compare zhandu with its saved pre-change executable, not against a locally built pdu.
 

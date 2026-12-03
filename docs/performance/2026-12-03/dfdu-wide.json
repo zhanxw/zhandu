@@ -1,0 +1,128 @@
+{
+  "platform": "macOS-26.7.1-arm64-arm-64bit-Mach-O",
+  "architecture": "arm64",
+  "zhandu_version": "zhandu 0.6.1",
+  "binary_sha256": "235c0d844436c928210a612d3debb3cc344a221620f482300b4a4f957a2a728c",
+  "baseline_sha256": "9dbefc773870413f8fcd9b5eabe6330bf2058b6d870bccd7be828c49e92fd6c6",
+  "cache": "warm; one warmup per command, randomized measurement order; no cache flushing",
+  "scope": "end-to-end subprocess wall time, output discarded; zhandu includes ownership aggregation and JSON serialization",
+  "fixture": {
+    "directories": 1,
+    "regular_files": 30000,
+    "bytes_per_file": 4096,
+    "deep": false
+  },
+  "total": {
+    "allocated": 122880000,
+    "apparent": 123840160,
+    "inodes": 30002
+  },
+  "allocated_total_matches_system_du": true,
+  "runs": {
+    "zhandu-1-workers": {
+      "median_seconds": 0.05467812484130263,
+      "min_seconds": 0.052354167215526104,
+      "max_seconds": 0.07027720799669623,
+      "samples_seconds": [
+        0.05628670798614621,
+        0.05940754059702158,
+        0.0536985001526773,
+        0.05389091605320573,
+        0.05467812484130263,
+        0.052354167215526104,
+        0.07027720799669623
+      ],
+      "peak_rss_bytes_separate_run": 20824064
+    },
+    "zhandu-4-workers": {
+      "median_seconds": 0.05473633296787739,
+      "min_seconds": 0.050568665843456984,
+      "max_seconds": 0.07556133391335607,
+      "samples_seconds": [
+        0.05473633296787739,
+        0.05474008293822408,
+        0.05115295806899667,
+        0.05077316705137491,
+        0.050568665843456984,
+        0.05629633413627744,
+        0.07556133391335607
+      ],
+      "peak_rss_bytes_separate_run": 22691840
+    },
+    "zhandu-8-workers": {
+      "median_seconds": 0.05519783264026046,
+      "min_seconds": 0.05073012504726648,
+      "max_seconds": 0.06177554186433554,
+      "samples_seconds": [
+        0.05519783264026046,
+        0.057298250030726194,
+        0.051720624789595604,
+        0.05073012504726648,
+        0.052631959319114685,
+        0.057143500074744225,
+        0.06177554186433554
+      ],
+      "peak_rss_bytes_separate_run": 21184512
+    },
+    "system-du": {
+      "median_seconds": 0.050255625043064356,
+      "min_seconds": 0.044833958614617586,
+      "max_seconds": 0.10763216717168689,
+      "samples_seconds": [
+        0.04792512487620115,
+        0.057042292319238186,
+        0.05057199997827411,
+        0.050255625043064356,
+        0.0478747496381402,
+        0.044833958614617586,
+        0.10763216717168689
+      ],
+      "peak_rss_bytes_separate_run": 11075584
+    },
+    "before-1-workers": {
+      "median_seconds": 0.12766729202121496,
+      "min_seconds": 0.11974345799535513,
+      "max_seconds": 0.2253316668793559,
+      "samples_seconds": [
+        0.1305138752795756,
+        0.13082554191350937,
+        0.12081191688776016,
+        0.12206783285364509,
+        0.12766729202121496,
+        0.11974345799535513,
+        0.2253316668793559
+      ],
+      "peak_rss_bytes_separate_run": 23887872
+    },
+    "before-4-workers": {
+      "median_seconds": 0.06797874998301268,
+      "min_seconds": 0.06448104185983539,
+      "max_seconds": 0.14856979111209512,
+      "samples_seconds": [
+        0.06916650012135506,
+        0.07233995897695422,
+        0.0678787911310792,
+        0.06448104185983539,
+        0.0648935423232615,
+        0.06797874998301268,
+        0.14856979111209512
+      ],
+      "peak_rss_bytes_separate_run": 23330816
+    },
+    "before-8-workers": {
+      "median_seconds": 0.06338604213669896,
+      "min_seconds": 0.05812816694378853,
+      "max_seconds": 0.16814274992793798,
+      "samples_seconds": [
+        0.05874675000086427,
+        0.06338604213669896,
+        0.06442783307284117,
+        0.05812816694378853,
+        0.06211729208007455,
+        0.06544683361425996,
+        0.16814274992793798
+      ],
+      "peak_rss_bytes_separate_run": 23052288
+    }
+  }
+}

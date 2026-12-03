@@ -1,0 +1,376 @@
+{
+  "platform": "macOS-26.7.1-arm64-arm-64bit-Mach-O",
+  "architecture": "arm64",
+  "binary_sha256": {
+    "before": "05df1de6652168986f684f51835007ad15143cbdef47b5c55ce111d1f254ded1",
+    "after": "11498531a6c806b85a6203fa7ebfb52ab90ae43ef83e17605c7d5c8428494709"
+  },
+  "scope": "warm live scanner + live consumer + final tree, 8 workers; no TUI painting or SQLite; cached includes preview indexing but excludes initial scan",
+  "fixture": {
+    "directories": 100,
+    "files_per_dir": 300,
+    "deep": true
+  },
+  "runs": {
+    "before-fresh": {
+      "median_seconds": 0.113202459,
+      "median_first_entry_seconds": 0.00063625,
+      "samples": [
+        {
+          "cached": false,
+          "first_entry_seconds": 0.00063625,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.102367042,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000582542,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.118979083,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000635875,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.104438333,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000605,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.100136583,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000746167,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.116293834,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000685042,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.113202459,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000644708,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.118433292,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        }
+      ]
+    },
+    "before-cached": {
+      "median_seconds": 0.1211155,
+      "median_first_entry_seconds": 0.005958375,
+      "samples": [
+        {
+          "cached": true,
+          "first_entry_seconds": 0.005567833,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.11175625,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": true,
+          "first_entry_seconds": 0.005958375,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.1211155,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": true,
+          "first_entry_seconds": 0.006160125,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.116994459,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": true,
+          "first_entry_seconds": 0.005781583,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.110132291,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": true,
+          "first_entry_seconds": 0.013952,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.132523083,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": true,
+          "first_entry_seconds": 0.005752375,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.135914625,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": true,
+          "first_entry_seconds": 0.006002958,
+          "node_bytes": 224,
+          "nodes": 30101,
+          "seconds": 0.127316,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        }
+      ]
+    },
+    "after-fresh": {
+      "median_seconds": 0.051062625,
+      "median_first_entry_seconds": 0.000635291,
+      "samples": [
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000606583,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.051062625,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000647625,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.056923708,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000635291,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.056054625,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000590958,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.052781083,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000596459,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.050477459,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000694292,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.049884625,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": false,
+          "first_entry_seconds": 0.000657708,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.048729166,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        }
+      ]
+    },
+    "after-cached": {
+      "median_seconds": 0.056442,
+      "median_first_entry_seconds": 0.006111708,
+      "samples": [
+        {
+          "cached": true,
+          "first_entry_seconds": 0.006324834,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.056564125,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": true,
+          "first_entry_seconds": 0.00610975,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.055204834,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": true,
+          "first_entry_seconds": 0.005836625,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.063116958,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": true,
+          "first_entry_seconds": 0.00632225,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.053376958,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": true,
+          "first_entry_seconds": 0.006111708,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.056442,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": true,
+          "first_entry_seconds": 0.006373625,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.061821084,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        },
+        {
+          "cached": true,
+          "first_entry_seconds": 0.005885667,
+          "node_bytes": 184,
+          "nodes": 30101,
+          "seconds": 0.055001667,
+          "total": {
+            "allocated": 122880000,
+            "apparent": 123849664,
+            "inodes": 30101
+          }
+        }
+      ]
+    }
+  }
+}

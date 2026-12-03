@@ -30,7 +30,7 @@ struct Args {
     /// Directory to scan (includes hidden files; root symlinks are resolved)
     #[arg(default_value = ".")]
     path: PathBuf,
-    /// Scan workers (default: available CPUs, capped at 8)
+    /// Scan workers (default: CPU/storage-aware, capped at 8)
     #[arg(short = 't', long, value_parser = clap::value_parser!(u16).range(1..=256))]
     threads: Option<u16>,
     /// Stay on the root filesystem
@@ -201,12 +201,13 @@ fn run(args: Args) -> Result<i32, Box<dyn std::error::Error>> {
         uid: resolve(args.user.as_deref(), false)?,
         gid: resolve(args.group.as_deref(), true)?,
     };
+    let threads = args
+        .threads
+        .map(usize::from)
+        .unwrap_or_else(|| zhandu::platform::recommended_threads(&args.path));
     let options = ScanOptions {
         path: args.path,
-        threads: args
-            .threads
-            .map(usize::from)
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(8))),
+        threads,
         one_file_system: args.one_file_system,
         excludes: args.exclude,
     };
