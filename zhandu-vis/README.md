@@ -1,12 +1,16 @@
 # zhandu-vis
 
-A separate, read-only browser companion for zhandu. Eight lenses explore saved disk-usage scans with directory navigation, user/group filters, and allocated/apparent sizes. Viewing existing caches remains read-only. Optional filesystem rescans use a separate zhandu 0.8.0+ process; no scanning logic runs in the viewer.
+A separate browser companion for zhandu. Eight lenses explore saved disk-usage scans with directory navigation, user/group filters, and allocated/apparent sizes. Viewing existing caches remains read-only. Automatic filesystem rescans use a separate zhandu 0.8.0+ process; no scanning logic runs in the viewer.
 
 [![Terminal and eight-lens browser introduction](https://raw.githubusercontent.com/zhanxw/zhandu/main/docs/demo/zhandu-intro.gif)](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-intro.mp4)
 
 [Watch the 14-second introduction](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-intro.mp4). Synthetic sample data; file sizes are illustrative.
 
-[GitHub release and binaries](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.2.1) · [crates.io](https://crates.io/crates/zhandu-vis)
+[GitHub release and binaries](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.3.0) · [crates.io](https://crates.io/crates/zhandu-vis)
+
+[![Headless scan and automatic refresh](https://raw.githubusercontent.com/zhanxw/zhandu/main/docs/demo/zhandu-refresh.gif)](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-refresh.mp4)
+
+[Watch automatic refresh (14 seconds)](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-refresh.mp4): headless scan, updated results, full paths, and pause/resume. Synthetic sample files; playback is condensed for the introduction.
 
 ## Install and run
 
@@ -40,7 +44,7 @@ $env:ZHANDU_VIS_VERSION='v0.1.0'; irm https://raw.githubusercontent.com/zhanxw/z
 
 Unset `ZHANDU_VIS_VERSION` before upgrading to the latest (`unset ZHANDU_VIS_VERSION` in a Unix shell; `Remove-Item Env:ZHANDU_VIS_VERSION` in PowerShell). Full tags such as `zhandu-vis-v0.1.0` are also accepted. Latest-version discovery uses the GitHub API; if it is rate-limited, retry later or pin a known version.
 
-Prebuilt targets: Linux x64 (glibc 2.35+) and ARM64 (glibc 2.39+), macOS Intel and Apple Silicon, and Windows x64. Alpine/musl and other Windows architectures need a source build. You can also [download an archive manually](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.2.1). The terminal program and companion have separate installers and upgrade independently.
+Prebuilt targets: Linux x64 (glibc 2.35+) and ARM64 (glibc 2.39+), macOS Intel and Apple Silicon, and Windows x64. Alpine/musl and other Windows architectures need a source build. You can also [download an archive manually](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.3.0). The terminal program and companion have separate installers and upgrade independently.
 
 Alternatively, install or upgrade with Rust 1.89+:
 
@@ -113,7 +117,7 @@ Open the printed `http://127.0.0.1:6174/#TOKEN` URL on your computer. No `--host
 1. Choose a saved scan, size measure, and optional user/group ID or SID. The default scope is **Largest 512 files**; choose **All entries (grouped)** for full directory totals. Owner suggestions show the top 200 by allocated bytes; any other ID can be entered manually.
 2. Choose a lens. All lenses use the same directory and filter.
 3. Once indexing finishes, click directories in a chart or the exact-size table. Use breadcrumbs to return to an ancestor.
-4. **Refresh saved scan** imports the latest saved data and returns to the root. zhandu's in-progress in-memory scan is not exposed by its database; this viewer does not pretend to show live scanning progress.
+4. Stale viewed roots refresh automatically after one hour. **Reload saved scan** only rereads the database; **Rescan filesystem** starts a scan now. Both preserve the current directory where it still exists.
 
 ### Progressive previews
 
@@ -133,14 +137,14 @@ The hierarchy table lists selected directory/file totals; scatter and Hilbert li
 
 | Lens | Meaning and limits |
 |---|---|
-| Cushioned treemap | Rectangular area represents size; shaded cells distinguish regions. |
-| Sunburst | Concentric rings show directory depth. |
-| Icicle | Nested directories appear in horizontal levels. |
-| Circle packing | Nested circle areas represent size. |
-| Voronoi treemap | Weighted polygon areas approximate size; up to 40 leaves, with small regions grouped. Runs in a browser worker with an 8-second timeout. |
-| Sankey | Directory-to-child flows, respecting the selected owner. Up to 40 terminal flows; tiny entries are grouped. This is a hierarchy flow, not a filesystem event history. |
-| Age–size scatter | Up to 512 largest regular files within the selected subtree. Saved sizes versus **live** modification times; two separate metadata workers. Pending and unavailable ages remain visible in a separate area at their cached sizes; ready files move onto the age axis. Modification age does not establish that a file is unused. |
-| Hilbert map | 4,096 equal-byte tiles allocated among up to 512 large files plus Other, ordered by filename. Quantized area; not physical disk-block locations. |
+| Topography | Rectangular area represents size; shaded cells distinguish regions. |
+| Astrolabe | Concentric rings show directory depth. |
+| Strata | Nested directories appear in horizontal levels. |
+| Constellations | Nested circle areas represent size. |
+| Cell Map | Weighted polygon areas approximate size; up to 40 leaves, with small regions grouped. Runs in a browser worker with an 8-second timeout. |
+| Storage River | Directory-to-child flows, respecting the selected owner. Up to 40 terminal flows; tiny entries are grouped. This is a hierarchy flow, not a filesystem event history. |
+| Fossils & Dust | Up to 512 largest regular files within the selected subtree. Saved sizes versus **live** modification times; two separate metadata workers. Pending and unavailable ages remain visible in a separate area at their cached sizes; ready files move onto the age axis. Modification age does not establish that a file is unused. |
+| Block Tapestry | 4,096 equal-byte tiles allocated among up to 512 large files plus Other, ordered by filename. Quantized area; not physical disk-block locations. |
 
 The table provides exact cached sizes for the selected scope even where layout areas are approximate. Colors identify entries, not owners or age. IDs and their colors are stable within the imported snapshot, not necessarily across new scans. Snapshot errors are prominently labeled; a viewer cannot recover bytes absent from the scan.
 
@@ -208,22 +212,39 @@ Run `zhandu PATH --scan-only` to update the shared cache without a terminal. Wit
 database, use matching `zhandu --cache-db PATH` and `zhandu-vis --database PATH` options.
 **Reload saved scan** rereads the cache; it does not walk the filesystem.
 
-To enable the separate **Rescan filesystem** button:
+Automatic refresh is enabled by default with a one-hour threshold:
 
 ```sh
-zhandu-vis --allow-rescan
-# Optional explicit scanner executable:
-zhandu-vis --allow-rescan --scanner /path/to/zhandu
+zhandu-vis                         # refresh stale viewed roots after one hour
+zhandu-vis --rescan-after 6h        # use a longer interval for large/network roots
+zhandu-vis --no-auto-rescan         # browse saved scans only
+zhandu-vis --scanner /path/to/zhandu
 ```
 
-Install/upgrade both executables using their separate one-line installers. zhandu 0.8.0+
-is required for rescans. The viewer checks for a sibling scanner, then uses PATH. The
-button scans the entire selected saved root with its original exclusions and filesystem
-boundary, regardless of the directory or owner filter currently shown. Only one child scan
-runs at a time, with progress in the terminal. Stopping the viewer terminates its child scan;
-independent `--scan-only` jobs are unaffected. Scanning is opt-in even for localhost and
-remote listeners: enabling it permits authenticated clients to start scans of saved roots.
-No arbitrary filesystem path or shell command is accepted from the browser.
+Durations accept positive integers with `s`, `m`, `h`, or `d` (bare values mean seconds),
+up to 365 days. Install zhandu 0.8.0+ alongside the viewer or on PATH. Missing/outdated
+scanners leave the graph usable with an installation hint; failures retry after five minutes.
+
+A server worker checks the last selected saved root once per second, even when the
+browser tab is backgrounded. It does not scan every historical root. The shared viewer
+session has one selected root across tabs. Freshness uses the latest **completed, error-free**
+scan for that root and its saved options; partial or interrupted checkpoints never reset it.
+The graph loads from cache immediately. A child `zhandu --scan-only` scans the full saved
+root with its original exclusions and filesystem boundary, independently of visual filters.
+The viewer reads its database directly in read-only mode; the scanner writes new snapshots.
+
+Only one child scan runs at a time. zhandu's kernel lock rejects duplicate headless scans
+for the same root/database/options across processes. Failed or partial scans wait five
+minutes after completion before retrying; they retain the previous complete snapshot.
+**Pause automatic refresh** pauses scheduling, not an already running scan. It is separate
+from **Pause visual updates**. **Rescan filesystem** still works while scheduling is paused.
+The page shows the last completed scan, next due time, and current scan outcome.
+
+`--no-auto-rescan` disables both automatic and manual scanning; the compatibility flag
+`--allow-rescan` re-enables only the manual button when combined with it. Stopping the
+viewer stops its child scan; independent headless jobs are unaffected. Remote listeners
+use the same default and token authentication. Browser requests select existing saved
+roots only; no arbitrary path or shell command is accepted.
 
 Full file paths are included in hover tooltips and native titles, including during previews.
 Paths are computed from cached directory ancestry, without extra filesystem reads.

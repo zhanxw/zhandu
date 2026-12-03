@@ -1,9 +1,9 @@
 [package]
 name = "zhandu-vis"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
-description = "Read-only browser visualizations for zhandu scan caches"
+description = "Browser visualizations with automatic refresh for zhandu scan caches"
 repository = "https://github.com/zhanxw/zhandu"
 license = "MIT"
 include = ["/src/**", "/web/app.js", "/web/layouts.js", "/web/voronoi-worker.js", "/web/vendor.js", "/web/index.html", "/web/style.css", "/web/favicon.svg", "/README.md", "/BENCHMARK.md", "/RELEASE_NOTES.md", "/LICENSE", "/THIRD_PARTY_NOTICES.md", "/Cargo.toml", "/Cargo.lock"]

@@ -2,6 +2,7 @@ mod data;
 mod latest;
 mod metadata;
 mod preview;
+mod rescan;
 use clap::Parser;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -16,7 +17,7 @@ use tiny_http::{Header, Response, Server, StatusCode};
 #[derive(Parser)]
 #[command(
     version,
-    about = "Explore zhandu caches with eight browser lenses; never modifies the source cache"
+    about = "Explore saved disk usage with eight lenses and automatic background refresh"
 )]
 struct Args {
     /// Existing zhandu scan database (defaults to the platform's zhandu cache)
@@ -28,11 +29,17 @@ struct Args {
     /// Listening port; 0 chooses an available port
     #[arg(long, default_value_t = 0)]
     port: u16,
-    /// Allow the authenticated Rescan filesystem button to run zhandu --scan-only
+    /// Allow manual rescans even with --no-auto-rescan (compatibility option)
     #[arg(long)]
     allow_rescan: bool,
+    /// Browse saved snapshots without automatic filesystem scans
+    #[arg(long)]
+    no_auto_rescan: bool,
+    /// Refresh viewed roots after this age (s, m, h, or d)
+    #[arg(long, default_value="1h", value_parser=rescan::interval)]
+    rescan_after: u64,
     /// Scanner executable (default: sibling zhandu, then zhandu on PATH)
-    #[arg(long, requires = "allow_rescan")]
+    #[arg(long)]
     scanner: Option<PathBuf>,
     /// Print the URL without opening a browser
     #[arg(long)]
@@ -324,7 +331,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         })?;
     println!(
-        "zhandu-vis: {url}\nViewer reads the cache without modifying it. Filesystem rescans require --allow-rescan. Press Ctrl-C to stop."
+        "zhandu-vis: {url}\nViewer reads the cache without modifying it. Stale viewed roots refresh automatically unless --no-auto-rescan is set. Press Ctrl-C to stop."
     );
     if !address.ip().is_loopback() {
         println!(
@@ -357,22 +364,15 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .filter(|p| p.is_file())
             .unwrap_or_else(|| PathBuf::from(name))
     });
-    let mut rescan: Option<std::process::Child> = None;
-    let mut rescan_message = String::new();
+    let rescans = rescan::Scheduler::start(
+        database.clone(),
+        scanner,
+        !args.no_auto_rescan,
+        args.allow_rescan,
+        args.rescan_after,
+    );
     let mut next = 0;
     while running.load(std::sync::atomic::Ordering::Relaxed) {
-        if let Some(child) = &mut rescan {
-            match child.try_wait() {
-                Ok(Some(code)) => {
-                    rescan_message = match code.code() { Some(0) => "Scan complete; saved snapshot updated".into(), Some(2) => "Scan incomplete; partial snapshot saved, previous complete snapshot retained".into(), _ => format!("Scan failed ({code}); previous snapshot retained. See terminal output.") };
-                    rescan = None;
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    rescan_message = format!("Cannot check scan: {e}");
-                }
-            }
-        }
         let Some(mut request) = server.recv_timeout(std::time::Duration::from_millis(100))? else {
             continue;
         };
@@ -448,11 +448,9 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             ("GET", "/api/rescan") => (
                 200,
                 "application/json",
-                serde_json::to_vec(
-                    &json!({"enabled":args.allow_rescan,"running":rescan.is_some(),"message":rescan_message}),
-                )?,
+                serde_json::to_vec(&rescans.status())?,
             ),
-            ("POST", "/api/rescan") => {
+            ("POST", "/api/rescan") | ("POST", "/api/auto-rescan") => {
                 use std::io::Read;
                 let mut body = Vec::new();
                 let parsed = request
@@ -461,43 +459,30 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     .read_to_end(&mut body)
                     .ok()
                     .and_then(|_| serde_json::from_slice::<Value>(&body).ok());
-                if !args.allow_rescan {
-                    (403,"application/json",br#"{"error":"Restart zhandu-vis with --allow-rescan to enable filesystem scans"}"#.to_vec())
-                } else if rescan.is_some() {
-                    (
-                        409,
-                        "application/json",
-                        br#"{"error":"A filesystem scan is already running"}"#.to_vec(),
-                    )
-                } else if body.len() <= 1024
-                    && let Some(id) = parsed.and_then(|v| v["snapshot"].as_i64())
-                {
-                    let child =
-                        data::Store::rescan_command(&database, id, &scanner).and_then(|mut c| {
-                            c.stdin(std::process::Stdio::null())
-                                .stdout(std::process::Stdio::null());
-                            Ok(c.spawn()?)
-                        });
-                    match child {
-                        Ok(child) => {
-                            rescan = Some(child);
-                            rescan_message = "Scanning filesystem in background…".into();
-                            (202, "application/json", br#"{"ok":true}"#.to_vec())
-                        }
-                        Err(e) => (
-                            400,
-                            "application/json",
-                            serde_json::to_vec(
-                                &json!({"error":format!("Cannot start zhandu --scan-only: {e}. Install zhandu 0.8.0 or newer, or use --scanner PATH.")}),
-                            )?,
-                        ),
+                let result = if body.len() > 1024 {
+                    Err("Invalid scan request")
+                } else if let Some(v) = parsed {
+                    if route == "/api/auto-rescan" {
+                        v["paused"]
+                            .as_bool()
+                            .ok_or("Expected paused boolean")
+                            .and_then(|p| rescans.pause(p))
+                    } else {
+                        v["snapshot"]
+                            .as_i64()
+                            .ok_or("Expected saved snapshot ID")
+                            .and_then(|id| rescans.manual(id))
                     }
                 } else {
-                    (
+                    Err("Invalid scan request")
+                };
+                match result {
+                    Ok(()) => (202, "application/json", br#"{"ok":true}"#.to_vec()),
+                    Err(e) => (
                         400,
                         "application/json",
-                        br#"{"error":"Invalid scan request"}"#.to_vec(),
-                    )
+                        serde_json::to_vec(&json!({"error":e}))?,
+                    ),
                 }
             }
             ("GET", "/api/result") => {
@@ -581,6 +566,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                             && ["allocated", "apparent"].contains(&r.metric.as_str())
                             && r.node >= 0 =>
                     {
+                        rescans.observe(r.snapshot);
                         next += 1;
                         // The server is responsive while one bounded data worker runs.
                         let mut s = state.lock().unwrap();
@@ -619,10 +605,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         };
         respond(request, status, mime, body);
     }
-    if let Some(mut child) = rescan {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
+    rescans.stop();
     state.lock().unwrap().id = u64::MAX;
     send.close();
     // A filesystem/OS call may be uninterruptible. Never make Ctrl-C wait

@@ -1,3 +1,12 @@
+**zhandu-vis 0.3.0** automatically refreshes stale viewed roots after one hour by default.
+
+- `--rescan-after 6h` changes the threshold; `--no-auto-rescan` disables filesystem scanning.
+- A server worker schedules a separate zhandu process, without blocking graph imports or relying on browser timers.
+- Freshness uses completed error-free scans, never partial checkpoints. One child scan runs at a time; failed/partial scans retry after five minutes.
+- Pause/resume automatic refresh separately from visual updates. Status shows last completed scan, due time, and errors with scanner installation guidance.
+- Requires zhandu 0.8.0+ for rescans. Existing caches remain browseable without it. `--allow-rescan` is retained for manual-only use with `--no-auto-rescan`.
+- Updated guides and introductory recordings show current lens names, full-path tooltips, background refresh, and controls.
+
 **zhandu-vis 0.2.1** adds automatic saved-snapshot detection and an opt-in **Rescan filesystem** button (`--allow-rescan`, requires zhandu 0.8.0+). Updates retain the existing graph during import and restore directories by path. The scanner runs separately with the saved root/exclusions; viewing itself remains read-only.
 
 Preview and completed file tooltips show full paths. Eight friendlier lens names have smaller technical subtitles, and the browser has a new SVG favicon.

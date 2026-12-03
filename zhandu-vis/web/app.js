@@ -13,7 +13,7 @@ const lenses=[
 ];
 const lensSubtitles={treemap:'Van Wijk 3D-Cushioned Treemap',sunburst:'Zoomable Radial Sunburst',icicle:'Icicle / Flame Cross-Section',packing:'Zoomable Circle Packing',voronoi:'Weighted Voronoi Treemap',sankey:'Alluvial / Sankey Flow Diagram',scatter:'Age × Size Log-Scatter Plot',hilbert:'Hilbert Space-Filling Curve'};
 let lens='treemap',data=null,node=0,generation=0,worker=null,resizeTimer,paused=false,pending=null,activeMetadata=false,submissions=Promise.resolve(),loading=false,checking=false,replacing=false;
-const observedSnapshots=new Map();
+const observedSnapshots=new Map();let listedSnapshots=[];
 const palette=['#86bf9e','#d9b56d','#74aeb8','#c18b79','#a79ac7','#9fc775','#d29db2','#77a6d1'];
 const color=e=>e.id<0?'#52645e':palette[Math.abs(e.id)%palette.length];
 const metric=()=>$('metric').value;
@@ -21,7 +21,7 @@ const size=n=>{if(!n)return '0 B';const i=Math.min(5,Math.floor(Math.log(n)/Math
 function status(text,error=false){$('status').textContent=text;$('status').classList.toggle('error',error);}
 async function api(path,options={}){const r=await fetch('/api/'+path,{...options,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});const j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j;}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function roots(snapshots=null){snapshots??=await api('snapshots');for(const s of [...snapshots].reverse())observedSnapshots.set(s.scope_key,s.generation);const previous=$('snapshot').value;$('snapshot').replaceChildren();for(const s of snapshots){const o=new Option(`${s.root} · ${new Date(s.saved*1000).toLocaleString()}${s.interrupted?' · interrupted':s.errors?' · incomplete':''}`,s.id);$('snapshot').add(o);}if([...$('snapshot').options].some(o=>o.value===previous))$('snapshot').value=previous;if(!snapshots.length)throw Error('No saved scans. Run zhandu, finish a scan, then reopen this viewer.');}
+async function roots(snapshots=null){snapshots??=await api('snapshots');listedSnapshots=snapshots;for(const s of [...snapshots].reverse())observedSnapshots.set(s.scope_key,s.generation);const previous=$('snapshot').value;$('snapshot').replaceChildren();for(const s of snapshots){const o=new Option(`${s.root} · ${new Date(s.saved*1000).toLocaleString()}${s.interrupted?' · interrupted':s.errors?' · incomplete':''}`,s.id);$('snapshot').add(o);}if([...$('snapshot').options].some(o=>o.value===previous))$('snapshot').value=previous;if(!snapshots.length)throw Error('No saved scans. Run zhandu, finish a scan, then reopen this viewer.');}
 async function load(refresh=false,refreshMetadata=false,background=false){const g=++generation;loading=true;replacing=background;pending=null;status(background?'Updated snapshot found · preparing replacement…':'Loading view…');if(!background)$('chart').style.opacity='.45';try {
  const request={directory_key:data&&node===data.tree.id?data.directory_key:null,preserve_path:refresh,snapshot:Number($('snapshot').value),node,kind:$('kind').value,owner:$('owner').value.trim(),metric:metric(),files:['scatter','hilbert'].includes(lens),metadata:lens==='scatter',refresh_metadata:refreshMetadata,refresh,top:$('scope').value==='top'};
  activeMetadata=request.metadata;
@@ -148,8 +148,12 @@ async function checkUpdates(){
  if(checking)return;checking=true;
  try{
   const scan=await api('rescan');$('rescan').disabled=!scan.enabled||scan.running;
-  $('rescan').title=scan.enabled?'Scan this saved root using zhandu --scan-only':'Start zhandu-vis with --allow-rescan to enable';
-  $('rescan').textContent=scan.running?'Scanning filesystem…':'Rescan filesystem';$('scan-status').textContent=scan.message;
+  $('rescan').title=scan.enabled?'Scan this saved root using zhandu --scan-only':'Rescans disabled by --no-auto-rescan';
+  $('rescan').textContent=scan.running?'Scanning filesystem…':'Rescan filesystem';$('auto-rescan').hidden=!scan.automatic;$('auto-rescan').textContent=scan.paused?'Resume automatic refresh':'Pause automatic refresh';$('auto-rescan').dataset.paused=String(scan.paused);$('auto-rescan').setAttribute('aria-pressed',String(scan.paused));$('scan-status').textContent=[scan.last_completed?'Last completed scan: '+new Date(scan.last_completed*1000).toLocaleString():scan.observed?'No completed scan for the viewed root':'Checking snapshot freshness…',scan.automatic?(scan.paused?'Automatic refresh paused':scan.next_due?'Next freshness check due: '+new Date(scan.next_due*1000).toLocaleString():'Automatic refresh enabled'):'Automatic refresh off',scan.message].filter(Boolean).join(' · ');
+  if(!data&&!loading&&!paused){
+   const previous=listedSnapshots.find(s=>String(s.id)===$('snapshot').value);
+   if(previous){const snapshots=await api('snapshots');const next=snapshots.find(s=>s.scope_key===previous.scope_key);if(next&&next.generation!==previous.generation){await roots(snapshots);$('snapshot').value=String(next.id);await load(true,false,true);}}
+  }
   if(data&&!replacing&&!paused&&(!loading||activeMetadata&&!data.preview)&&Number($('snapshot').value)===data.snapshot.id){
    const snapshots=await api('snapshots');
    const next=snapshots.find(s=>s.scope_key===data.snapshot.scope_key);
@@ -157,6 +161,7 @@ async function checkUpdates(){
   }
  }catch(e){$('scan-status').textContent=e.message;}finally{checking=false;}
 }
+$('auto-rescan').onclick=async()=>{try{await api('auto-rescan',{method:'POST',body:JSON.stringify({paused:$('auto-rescan').dataset.paused!=='true'})});await checkUpdates();}catch(e){$('scan-status').textContent=e.message;}};
 $('rescan').onclick=async()=>{try{$('rescan').disabled=true;await api('rescan',{method:'POST',body:JSON.stringify({snapshot:Number($('snapshot').value)})});await checkUpdates();}catch(e){$('scan-status').textContent=e.message;$('rescan').disabled=false;}};
 setInterval(checkUpdates,5000);checkUpdates();
 try{await roots();await load();}catch(e){status(e.message,true);}

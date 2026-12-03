@@ -16,7 +16,7 @@ function scan(){execFileSync(scanner,[root,'--scan-only','--no-journal','--exclu
 scan();
 let server,browser;
 async function start(allow){
- server=spawn(viewer,['--database',db,'--no-open',...(allow?['--allow-rescan','--scanner',scanner]:[])]);
+ server=spawn(viewer,['--database',db,'--no-open',...(allow?['--scanner',scanner]:['--no-auto-rescan'])]);
  return await new Promise((resolve,reject)=>{let s='';server.stdout.on('data',c=>{s+=c;const m=s.match(/http:\/\/\S+/);if(m)resolve(m[0]);});server.on('error',reject);server.on('exit',c=>reject(Error('Exit '+c)));});
 }
 async function stop(){if(server?.exitCode===null){const done=new Promise(r=>server.once('exit',r));server.kill('SIGINT');await done;}}
@@ -25,7 +25,7 @@ try{
  let origin=new URL(url).origin,token=new URL(url).hash.slice(1);
  async function api(route,body){return fetch(origin+'/api/'+route,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});}
  let snapshots=await (await api('snapshots')).json();
- assert.equal((await api('rescan',{snapshot:snapshots[0].id})).status,403);
+ assert.equal((await api('rescan',{snapshot:snapshots[0].id})).status,400);
  await stop();url=await start(true);origin=new URL(url).origin;token=new URL(url).hash.slice(1);
  browser=await chromium.launch({headless:true,...(process.env.VIS_BROWSER?{executablePath:process.env.VIS_BROWSER}:{})});
  const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -34,7 +34,8 @@ try{
  await page.locator('#rows button').filter({hasText:'nested'}).click();
  await page.waitForFunction(()=>document.querySelector('#breadcrumbs').textContent.includes('nested')&&document.querySelector('#status').textContent.includes('Saved snapshot'));
  const before=await (await api('snapshots')).json();
- mkdirSync(path.join(root,'aaa'));writeFileSync(path.join(root,'aaa','first'),Buffer.alloc(4096));writeFileSync(path.join(root,'nested','two.txt'),Buffer.alloc(16384));scan();
+ mkdirSync(path.join(root,'aaa'));writeFileSync(path.join(root,'aaa','first'),Buffer.alloc(4096));writeFileSync(path.join(root,'nested','two.txt'),Buffer.alloc(16384));execFileSync(process.env.PYTHON||'python3',['-c',"import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute('UPDATE snapshots SET saved=saved-7200'); c.commit()",db]);
+ await page.waitForFunction(()=>document.querySelector('#rows').textContent.includes('two.txt'),null,{timeout:20000});
  const after=await (await api('snapshots')).json();assert.notEqual(before[0].generation,after[0].generation);
  await page.waitForFunction(()=>document.querySelector('#rows').textContent.includes('two.txt'),null,{timeout:20000});
  assert.ok((await page.locator('#breadcrumbs').textContent()).includes('nested'),'directory not retained by path');

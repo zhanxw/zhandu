@@ -4,6 +4,10 @@ A fast disk usage explorer written in Rust for **Windows, Linux, and macOS**. Sc
 
 [Download the latest release](https://github.com/zhanxw/zhandu/releases/latest) · [Build status](https://github.com/zhanxw/zhandu/actions/workflows/ci.yml)
 
+[![Headless scan and automatic refresh](https://raw.githubusercontent.com/zhanxw/zhandu/main/docs/demo/zhandu-refresh.gif)](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-refresh.mp4)
+
+[Watch automatic refresh (14 seconds)](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-refresh.mp4): headless scan, updated results, full paths, and pause/resume. Synthetic sample files; playback is condensed for the introduction.
+
 ## Demo
 
 [![14-second introduction: terminal scanning and all eight zhandu-vis lenses](https://raw.githubusercontent.com/zhanxw/zhandu/main/docs/demo/zhandu-intro.gif)](https://github.com/zhanxw/zhandu/blob/main/docs/demo/zhandu-intro.mp4)
@@ -335,7 +339,7 @@ zhandu-vis --host 0.0.0.0 --port 6174 --no-open
 
 Open `http://SERVER_IP:6174/#TOKEN` on the other computer, using the token printed by the viewer. All data APIs retain token authentication. The built-in server uses unencrypted HTTP; see the [remote-access guide](zhandu-vis/README.md#remote-access-and-bind-addresses) for SSH tunneling and IPv6 details.
 
-The source cache is read-only. All indexing and filtering run in a private temporary database. Small entries are grouped as **Other**, preserving their bytes in totals; only a bounded number of shapes reach the browser. The scatter lens reads live timestamps for at most 512 large files on two viewer-owned workers. No code or dependencies are added to zhandu's scanning path, although simultaneously running processes still share machine resources.
+The viewer reads the source cache without modifying it directly; automatic rescans run in a separate zhandu process. All indexing and filtering run in a private temporary database. Small entries are grouped as **Other**, preserving their bytes in totals; only a bounded number of shapes reach the browser. The scatter lens reads live timestamps for at most 512 large files on two viewer-owned workers. No code or dependencies are added to zhandu's scanning path, although simultaneously running processes still share machine resources.
 
 Local synthetic tests with **one million files** imported in **4.1–4.9 seconds**, with approximately **74–76 MiB sampled peak viewer RSS**. These are macOS ARM64 measurements, not cross-platform guarantees; see the [methodology and limits](zhandu-vis/BENCHMARK.md).
 
@@ -364,15 +368,25 @@ Run it from a scheduler or append `&` in a Unix shell. The viewer detects commit
 snapshot updates every five seconds and keeps the old graph visible until its replacement
 is ready. Directory navigation is restored by path, falling back to a surviving ancestor.
 
-To enable a **Rescan filesystem** button, install both programs and run:
+The viewer automatically refreshes the last viewed root when its latest completed scan
+is more than one hour old. Cached graphs stay usable and update after the scan finishes.
+Partial checkpoints do not reset freshness. The scheduler runs in the server, independently
+of browser polling; it never scans every historical root. Install zhandu 0.8.0+ on PATH or
+beside the viewer. Missing scanners produce a helpful message without blocking browsing.
 
 ```sh
-zhandu-vis --allow-rescan
+zhandu-vis                         # automatic refresh after one hour
+zhandu-vis --rescan-after 6h        # customize the age threshold
+zhandu-vis --no-auto-rescan         # saved-snapshot browsing only
+zhandu-vis --scanner /path/to/zhandu
 ```
 
-This invokes `zhandu --scan-only` in a child process for the selected saved root with its
-saved exclusions and filesystem boundary setting. Owner/size display filters do not narrow
-the scan. The scanner is found beside the viewer or on PATH; `--scanner /path/to/zhandu`
-overrides it. Only one viewer-launched scan runs at a time. Stopping the viewer stops its
-child scan; run `--scan-only` separately for an independent background job.
-Remote listeners also require `--allow-rescan`; authenticated viewers can then request scans.
+Use **Pause automatic refresh** to pause scheduling, or **Rescan filesystem** to refresh now.
+Pausing does not cancel an active scan. One child scan runs at a time; failures and partial
+scans retry after five minutes. Existing headless scan locks prevent duplicate scans for
+identical root/database/options. The server scans the saved root with its original exclusions
+and filesystem boundary; visual owner/size filters do not change that scope. Stopping the
+viewer stops its child scan. Remote listeners retain token authentication and can scan only
+saved roots. For manual-only behavior use `--no-auto-rescan --allow-rescan`.
+
+See the [viewer refresh guide](zhandu-vis/README.md#refreshing-disk-usage) for details.

@@ -10,7 +10,7 @@ const timing=JSON.parse(readFileSync(path.join(recording,'timing.json')));
 const browser=await chromium.launch({headless:true,...(process.env.VIS_BROWSER?{executablePath:process.env.VIS_BROWSER}:{})});
 try {
  const page=await browser.newPage({viewport:{width:1280,height:60}});
- for(const [file,title] of [['terminal','zhandu  ·  Scan and filter in the terminal'],['browser','zhandu-vis  ·  Eight lenses. Your cached scan.']]){
+ for(const [file,title] of [['terminal','zhandu  ·  Scan and filter in the terminal'],['browser','zhandu-vis  ·  Eight lenses · Full paths · Automatic refresh.']]){
   await page.setContent(`<body style="margin:0;background:#101717;color:#eaf3e8;font:24px system-ui;display:flex;align-items:center;height:60px;padding-left:36px">${title}</body>`);
   await page.screenshot({path:path.join(recording,file+'.png')});
  }
