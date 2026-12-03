@@ -1,5 +1,7 @@
 # Scanner performance
 
+Native Linux and Windows before/after speed and memory results are now recorded in [the GitHub Actions benchmark report](docs/performance/2026-12-03-actions/README.md). It includes all samples and 1/4/8-worker comparisons; the macOS measurements below remain separate.
+
 ## December 3, 2026: changes informed by dfdu
 
 Reviewed [dfdu at b904121](https://github.com/jordond/dfdu/tree/b904121bb4032bb37d6ba7eb512d42e6fe622293). The measurements below compare zhandu against **zhandu commit `1c4c5b5ad5dceff7846e60f15adbb8e9dd768080`**, not against dfdu. Changes were developed in the recommended order:

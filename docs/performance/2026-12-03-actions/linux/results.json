@@ -1,0 +1,751 @@
+{
+  "platform": "Linux-6.8.0-1073-azure-x86_64-with-glibc2.35",
+  "architecture": "x86_64",
+  "cpu_count": 4,
+  "processor": "x86_64",
+  "hardware": "{\n   \"lscpu\": [\n      {\n         \"field\": \"Architecture:\",\n         \"data\": \"x86_64\"\n      },{\n         \"field\": \"CPU op-mode(s):\",\n         \"data\": \"32-bit, 64-bit\"\n      },{\n         \"field\": \"Address sizes:\",\n         \"data\": \"48 bits physical, 57 bits virtual\"\n      },{\n         \"field\": \"Byte Order:\",\n         \"data\": \"Little Endian\"\n      },{\n         \"field\": \"CPU(s):\",\n         \"data\": \"4\"\n      },{\n         \"field\": \"On-line CPU(s) list:\",\n         \"data\": \"0-3\"\n      },{\n         \"field\": \"Vendor ID:\",\n         \"data\": \"GenuineIntel\"\n      },{\n         \"field\": \"Model name:\",\n         \"data\": \"INTEL(R) XEON(R) PLATINUM 8573C\"\n      },{\n         \"field\": \"CPU family:\",\n         \"data\": \"6\"\n      },{\n         \"field\": \"Model:\",\n         \"data\": \"207\"\n      },{\n         \"field\": \"Thread(s) per core:\",\n         \"data\": \"2\"\n      },{\n         \"field\": \"Core(s) per socket:\",\n         \"data\": \"2\"\n      },{\n         \"field\": \"Socket(s):\",\n         \"data\": \"1\"\n      },{\n         \"field\": \"Stepping:\",\n         \"data\": \"2\"\n      },{\n         \"field\": \"CPU max MHz:\",\n         \"data\": \"2300.0000\"\n      },{\n         \"field\": \"CPU min MHz:\",\n         \"data\": \"800.0000\"\n      },{\n         \"field\": \"BogoMIPS:\",\n         \"data\": \"4599.99\"\n      },{\n         \"field\": \"Flags:\",\n         \"data\": \"fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology tsc_reliable nonstop_tsc cpuid aperfmperf tsc_known_freq pni pclmulqdq vmx ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch tpr_shadow ept vpid fsgsbase tsc_adjust bmi1 hle avx2 smep bmi2 erms invpcid rtm avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves vnmi avx512vbmi umip avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq la57 rdpid fsrm arch_capabilities\"\n      },{\n         \"field\": \"Virtualization:\",\n         \"data\": \"VT-x\"\n      },{\n         \"field\": \"Hypervisor vendor:\",\n         \"data\": \"Microsoft\"\n      },{\n         \"field\": \"Virtualization type:\",\n         \"data\": \"full\"\n      },{\n         \"field\": \"L1d cache:\",\n         \"data\": \"96 KiB (2 instances)\"\n      },{\n         \"field\": \"L1i cache:\",\n         \"data\": \"64 KiB (2 instances)\"\n      },{\n         \"field\": \"L2 cache:\",\n         \"data\": \"4 MiB (2 instances)\"\n      },{\n         \"field\": \"L3 cache:\",\n         \"data\": \"260 MiB (1 instance)\"\n      },{\n         \"field\": \"NUMA node(s):\",\n         \"data\": \"1\"\n      },{\n         \"field\": \"NUMA node0 CPU(s):\",\n         \"data\": \"0-3\"\n      },{\n         \"field\": \"Vulnerability Gather data sampling:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Indirect target selection:\",\n         \"data\": \"Mitigation; Aligned branch/return thunks\"\n      },{\n         \"field\": \"Vulnerability Itlb multihit:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability L1tf:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Mds:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Meltdown:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Mmio stale data:\",\n         \"data\": \"Unknown: No mitigations\"\n      },{\n         \"field\": \"Vulnerability Reg file data sampling:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Retbleed:\",\n         \"data\": \"Vulnerable\"\n      },{\n         \"field\": \"Vulnerability Spec rstack overflow:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Spec store bypass:\",\n         \"data\": \"Vulnerable\"\n      },{\n         \"field\": \"Vulnerability Spectre v1:\",\n         \"data\": \"Mitigation; usercopy/swapgs barriers and __user pointer sanitization\"\n      },{\n         \"field\": \"Vulnerability Spectre v2:\",\n         \"data\": \"Mitigation; Retpolines; STIBP disabled; RSB filling; PBRSB-eIBRS Not affected; BHI Retpoline\"\n      },{\n         \"field\": \"Vulnerability Srbds:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Tsa:\",\n         \"data\": \"Not affected\"\n      },{\n         \"field\": \"Vulnerability Tsx async abort:\",\n         \"data\": \"Vulnerable: Clear CPU buffers attempted, no microcode; SMT Host state unknown\"\n      },{\n         \"field\": \"Vulnerability Vmscape:\",\n         \"data\": \"Not affected\"\n      }\n   ]\n}",
+  "benchmark_revision": "cc8f946794475a9dce9c178f15419366e56e1e89",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.1\nLLVM version: 23.1.5",
+  "run_url": "https://github.com/zhanxw/zhandu/actions/runs/47114649716",
+  "revisions": {
+    "before": {
+      "revision": "1c4c5b5ad5dceff7846e60f15adbb8e9dd768080",
+      "sha256": {
+        "cli": "08ccfcb285934a311b711852704fb0d14e221a8975266807696b4e25464f1474",
+        "live": "bcc380eb09683238cbe0d2be08b3b3d9c1c00a9c12ce9dfa02f409003bf50cc4"
+      }
+    },
+    "after": {
+      "revision": "9f88ad99b0df2023e7ce7e58e7124733fedd40c1",
+      "sha256": {
+        "cli": "04dceb8a170a9f41bb81bf8af0fb13fd1be087ac3f522ec67800c4288831a142",
+        "live": "347fa19521ee59195ba7b159a91b03ad5195cfff5edc497e1840afe9fbad548a"
+      }
+    }
+  },
+  "method": "warm filesystem cache; randomized seven-run timing order (or --repeats); three separate peak-memory runs; explicit 1/4/8 workers; no automatic-worker comparison",
+  "memory_metric": "GNU time %M (child peak RSS), converted from KiB to bytes",
+  "live_scope": "scanner + consumer + final tree; cached includes indexing, excludes SQLite and terminal rendering; lifetime memory also includes initial reference scan",
+  "layouts": [
+    {
+      "layout": "wide",
+      "directories": 1,
+      "files": 30000,
+      "bytes_per_file": 4096,
+      "filesystem": "ext4   /dev/sda1 rw,relatime,discard,journal_async_commit,nobarrier,errors=remount-ro,commit=30,data=writeback",
+      "total": {
+        "allocated": 123535360,
+        "apparent": 123535360,
+        "inodes": 30002
+      },
+      "runs": {
+        "before/cli/1": {
+          "seconds": [
+            0.05815829699997721,
+            0.059268754999948214,
+            0.0568575560000113,
+            0.056195832000014434,
+            0.05845722899999828,
+            0.058222972999999456,
+            0.05966740399998116
+          ],
+          "peak_bytes": [
+            17342464,
+            17346560,
+            17342464
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.058222972999999456,
+          "median_peak_bytes": 17342464
+        },
+        "before/cli/4": {
+          "seconds": [
+            0.034876254999971934,
+            0.03396892600000001,
+            0.03391964799999414,
+            0.034080305000031785,
+            0.034731167999950685,
+            0.03504619699998557,
+            0.035661994999998115
+          ],
+          "peak_bytes": [
+            17571840,
+            17424384,
+            17543168
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.034731167999950685,
+          "median_peak_bytes": 17543168
+        },
+        "before/cli/8": {
+          "seconds": [
+            0.03462056699999039,
+            0.034954265999999734,
+            0.03420188999996299,
+            0.034681132999992315,
+            0.03524077499997702,
+            0.03554439399999865,
+            0.035107757999981004
+          ],
+          "peak_bytes": [
+            17555456,
+            17506304,
+            17764352
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.034954265999999734,
+          "median_peak_bytes": 17555456
+        },
+        "before/live-fresh/8": {
+          "seconds": [
+            0.037511105,
+            0.03727405,
+            0.037078471,
+            0.036959763,
+            0.036927238,
+            0.038431296,
+            0.038360741
+          ],
+          "peak_bytes": [
+            31789056,
+            32141312,
+            31952896
+          ],
+          "first_entry_seconds": [
+            0.001490812,
+            0.001462623,
+            0.001597941,
+            0.001422899,
+            0.002243852,
+            0.001571552,
+            0.001430781
+          ],
+          "node_bytes": 224,
+          "median_seconds": 0.03727405,
+          "median_peak_bytes": 31952896
+        },
+        "before/live-cached/8": {
+          "seconds": [
+            0.04608412,
+            0.045499805,
+            0.047569752,
+            0.048941725,
+            0.046449472,
+            0.045535489,
+            0.047773943
+          ],
+          "peak_bytes": [
+            37253120,
+            36098048,
+            36732928
+          ],
+          "first_entry_seconds": [
+            0.008366893,
+            0.008121473,
+            0.011350996,
+            0.008579744,
+            0.00813564,
+            0.008128812,
+            0.008310458
+          ],
+          "node_bytes": 224,
+          "median_seconds": 0.046449472,
+          "median_peak_bytes": 36732928
+        },
+        "after/cli/1": {
+          "seconds": [
+            0.052130417999990186,
+            0.0515161820000003,
+            0.0520063349999873,
+            0.05231737099995826,
+            0.05174206200001663,
+            0.05254901699998982,
+            0.05092031500004168
+          ],
+          "peak_bytes": [
+            15642624,
+            15642624,
+            15646720
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.0520063349999873,
+          "median_peak_bytes": 15642624
+        },
+        "after/cli/4": {
+          "seconds": [
+            0.032624210999983916,
+            0.03227929799999174,
+            0.031228468999984216,
+            0.03274479300000621,
+            0.03111967000000959,
+            0.031864823999967484,
+            0.03205537999997432
+          ],
+          "peak_bytes": [
+            16121856,
+            15990784,
+            15843328
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.03205537999997432,
+          "median_peak_bytes": 15990784
+        },
+        "after/cli/8": {
+          "seconds": [
+            0.03329465199999504,
+            0.0323130290000222,
+            0.03178940499998362,
+            0.031624219000036646,
+            0.031330525999976544,
+            0.03235743699997329,
+            0.03187806900001533
+          ],
+          "peak_bytes": [
+            15892480,
+            15892480,
+            15888384
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.03187806900001533,
+          "median_peak_bytes": 15892480
+        },
+        "after/live-fresh/8": {
+          "seconds": [
+            0.032543754,
+            0.032174075,
+            0.032906833,
+            0.032072343,
+            0.032626836,
+            0.033715078,
+            0.033581585
+          ],
+          "peak_bytes": [
+            28434432,
+            25747456,
+            28643328
+          ],
+          "first_entry_seconds": [
+            0.002029792,
+            0.004290757,
+            0.002258709,
+            0.001359995,
+            0.001940248,
+            0.001909095,
+            0.00138498
+          ],
+          "node_bytes": 184,
+          "median_seconds": 0.032626836,
+          "median_peak_bytes": 28434432
+        },
+        "after/live-cached/8": {
+          "seconds": [
+            0.041258819,
+            0.042279299,
+            0.041081153,
+            0.040721008,
+            0.041478319,
+            0.041915727,
+            0.041863029
+          ],
+          "peak_bytes": [
+            34889728,
+            35368960,
+            36081664
+          ],
+          "first_entry_seconds": [
+            0.008141742,
+            0.00886132,
+            0.008236701,
+            0.008077996,
+            0.008706783,
+            0.008909675,
+            0.00803833
+          ],
+          "node_bytes": 184,
+          "median_seconds": 0.041478319,
+          "median_peak_bytes": 35368960
+        }
+      }
+    },
+    {
+      "layout": "siblings",
+      "directories": 300,
+      "files": 30000,
+      "bytes_per_file": 4096,
+      "filesystem": "ext4   /dev/sda1 rw,relatime,discard,journal_async_commit,nobarrier,errors=remount-ro,commit=30,data=writeback",
+      "total": {
+        "allocated": 124112896,
+        "apparent": 124112896,
+        "inodes": 30301
+      },
+      "runs": {
+        "before/cli/1": {
+          "seconds": [
+            0.051921262999997,
+            0.05392276899999615,
+            0.05413208200002373,
+            0.0515959770000336,
+            0.05257105000004003,
+            0.05352354699999751,
+            0.05447140300003639
+          ],
+          "peak_bytes": [
+            15859712,
+            15859712,
+            15859712
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.05352354699999751,
+          "median_peak_bytes": 15859712
+        },
+        "before/cli/4": {
+          "seconds": [
+            0.024547066000025097,
+            0.025792801999955373,
+            0.025168123000014475,
+            0.024923314999966806,
+            0.025431346999994275,
+            0.025995475999991413,
+            0.025771173999999064
+          ],
+          "peak_bytes": [
+            16515072,
+            16252928,
+            16515072
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.025431346999994275,
+          "median_peak_bytes": 16515072
+        },
+        "before/cli/8": {
+          "seconds": [
+            0.026311770999996043,
+            0.02688077999999905,
+            0.025640538999994078,
+            0.02525692900002241,
+            0.025422348999995847,
+            0.026114586999995026,
+            0.026371274000041467
+          ],
+          "peak_bytes": [
+            16908288,
+            16908288,
+            16515072
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.026114586999995026,
+          "median_peak_bytes": 16908288
+        },
+        "before/live-fresh/8": {
+          "seconds": [
+            0.027214668,
+            0.026979338,
+            0.026227721,
+            0.026316017,
+            0.026727167,
+            0.027426696,
+            0.027398936
+          ],
+          "peak_bytes": [
+            26337280,
+            25718784,
+            25755648
+          ],
+          "first_entry_seconds": [
+            0.001585549,
+            0.001506531,
+            0.001461672,
+            0.001536249,
+            0.001396201,
+            0.001560108,
+            0.001553557
+          ],
+          "node_bytes": 224,
+          "median_seconds": 0.026979338,
+          "median_peak_bytes": 25755648
+        },
+        "before/live-cached/8": {
+          "seconds": [
+            0.039143087,
+            0.041688369,
+            0.041039114,
+            0.038287151,
+            0.039498331,
+            0.038725972,
+            0.040017875
+          ],
+          "peak_bytes": [
+            31637504,
+            32440320,
+            31997952
+          ],
+          "first_entry_seconds": [
+            0.009779757,
+            0.010975434,
+            0.011697358,
+            0.009773852,
+            0.010311104,
+            0.010126688,
+            0.01060815
+          ],
+          "node_bytes": 224,
+          "median_seconds": 0.039498331,
+          "median_peak_bytes": 31997952
+        },
+        "after/cli/1": {
+          "seconds": [
+            0.046666071000004195,
+            0.047930304000033175,
+            0.047935685000027206,
+            0.04637508799999068,
+            0.04693152900000541,
+            0.04658352100000229,
+            0.04582792899998367
+          ],
+          "peak_bytes": [
+            14680064,
+            14548992,
+            14680064
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.046666071000004195,
+          "median_peak_bytes": 14680064
+        },
+        "after/cli/4": {
+          "seconds": [
+            0.022266987000023164,
+            0.02162910100003046,
+            0.022679456999981085,
+            0.02340506100000539,
+            0.022168668000006164,
+            0.021901020000029803,
+            0.022635561000015514
+          ],
+          "peak_bytes": [
+            15335424,
+            15073280,
+            15204352
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.022266987000023164,
+          "median_peak_bytes": 15204352
+        },
+        "after/cli/8": {
+          "seconds": [
+            0.023007861999985835,
+            0.0220968940000148,
+            0.022419704000014917,
+            0.022460158999990654,
+            0.02298708099999658,
+            0.02316573200005223,
+            0.022426042999995843
+          ],
+          "peak_bytes": [
+            15728640,
+            15597568,
+            15335424
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.022460158999990654,
+          "median_peak_bytes": 15597568
+        },
+        "after/live-fresh/8": {
+          "seconds": [
+            0.022694971,
+            0.023323962,
+            0.022354291,
+            0.022729455,
+            0.023898243,
+            0.02285604,
+            0.022199753
+          ],
+          "peak_bytes": [
+            23826432,
+            24145920,
+            23781376
+          ],
+          "first_entry_seconds": [
+            0.00145405,
+            0.001533301,
+            0.001468822,
+            0.001482633,
+            0.001447932,
+            0.001376181,
+            0.001421376
+          ],
+          "node_bytes": 184,
+          "median_seconds": 0.022729455,
+          "median_peak_bytes": 23826432
+        },
+        "after/live-cached/8": {
+          "seconds": [
+            0.033354966,
+            0.034004852,
+            0.034139667,
+            0.032028926,
+            0.033938035,
+            0.033516349,
+            0.033784322
+          ],
+          "peak_bytes": [
+            29421568,
+            28864512,
+            29581312
+          ],
+          "first_entry_seconds": [
+            0.010933454,
+            0.010859495,
+            0.011298054,
+            0.010559894,
+            0.011012698,
+            0.010725966,
+            0.011040791
+          ],
+          "node_bytes": 184,
+          "median_seconds": 0.033784322,
+          "median_peak_bytes": 29421568
+        }
+      }
+    },
+    {
+      "layout": "nested",
+      "directories": 60,
+      "files": 30000,
+      "bytes_per_file": 4096,
+      "filesystem": "ext4   /dev/sda1 rw,relatime,discard,journal_async_commit,nobarrier,errors=remount-ro,commit=30,data=writeback",
+      "total": {
+        "allocated": 123867136,
+        "apparent": 123867136,
+        "inodes": 30061
+      },
+      "runs": {
+        "before/cli/1": {
+          "seconds": [
+            0.07483800900001825,
+            0.07672024099997543,
+            0.07629537599996183,
+            0.07636979699998392,
+            0.07897727100004204,
+            0.07552265400005354,
+            0.07497373000001062
+          ],
+          "peak_bytes": [
+            14639104,
+            14635008,
+            14766080
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.07629537599996183,
+          "median_peak_bytes": 14639104
+        },
+        "before/cli/4": {
+          "seconds": [
+            0.0457362020000005,
+            0.04471110700001191,
+            0.04642425200000844,
+            0.046707821999973476,
+            0.04762683299998116,
+            0.04595835800000714,
+            0.04630620400001817
+          ],
+          "peak_bytes": [
+            15335424,
+            15204352,
+            15335424
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.04630620400001817,
+          "median_peak_bytes": 15335424
+        },
+        "before/cli/8": {
+          "seconds": [
+            0.05236816400002908,
+            0.05192955100000063,
+            0.05298790299997336,
+            0.052760352999996485,
+            0.054645668999967256,
+            0.05161572999998043,
+            0.05177959299999202
+          ],
+          "peak_bytes": [
+            15335424,
+            15466496,
+            15597568
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.05236816400002908,
+          "median_peak_bytes": 15466496
+        },
+        "before/live-fresh/8": {
+          "seconds": [
+            0.060466853,
+            0.059464629,
+            0.060456978,
+            0.060932004,
+            0.063671702,
+            0.060484434,
+            0.059193672
+          ],
+          "peak_bytes": [
+            26869760,
+            25468928,
+            29224960
+          ],
+          "first_entry_seconds": [
+            0.001339472,
+            0.001357202,
+            0.001477744,
+            0.00134992,
+            0.001527742,
+            0.001285127,
+            0.001205334
+          ],
+          "node_bytes": 224,
+          "median_seconds": 0.060466853,
+          "median_peak_bytes": 26869760
+        },
+        "before/live-cached/8": {
+          "seconds": [
+            0.081570856,
+            0.079988836,
+            0.081165707,
+            0.082243707,
+            0.081840817,
+            0.080039328,
+            0.077864045
+          ],
+          "peak_bytes": [
+            31178752,
+            31137792,
+            31092736
+          ],
+          "first_entry_seconds": [
+            0.010511397,
+            0.010423337,
+            0.010691942,
+            0.010976885,
+            0.010461947,
+            0.010775481,
+            0.010558038
+          ],
+          "node_bytes": 224,
+          "median_seconds": 0.081165707,
+          "median_peak_bytes": 31137792
+        },
+        "after/cli/1": {
+          "seconds": [
+            0.046124914999950306,
+            0.04906621200001382,
+            0.04846091400003161,
+            0.04960931900001242,
+            0.06875476200002595,
+            0.04681314399999792,
+            0.04562897900001417
+          ],
+          "peak_bytes": [
+            13496320,
+            13365248,
+            13496320
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.04846091400003161,
+          "median_peak_bytes": 13496320
+        },
+        "after/cli/4": {
+          "seconds": [
+            0.03202618000000257,
+            0.033904349000010825,
+            0.032060409999985495,
+            0.032987466999998105,
+            0.032361227999956554,
+            0.030917689999967024,
+            0.03156898000003139
+          ],
+          "peak_bytes": [
+            14155776,
+            14155776,
+            14155776
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.032060409999985495,
+          "median_peak_bytes": 14155776
+        },
+        "after/cli/8": {
+          "seconds": [
+            0.036397009000040725,
+            0.03800244899997551,
+            0.03752486299998736,
+            0.03841430200003515,
+            0.038267859999962184,
+            0.03775500900002271,
+            0.03626202100002729
+          ],
+          "peak_bytes": [
+            14548992,
+            14286848,
+            14155776
+          ],
+          "first_entry_seconds": [],
+          "median_seconds": 0.03775500900002271,
+          "median_peak_bytes": 14286848
+        },
+        "after/live-fresh/8": {
+          "seconds": [
+            0.037997229,
+            0.03957594,
+            0.039498085,
+            0.039147727,
+            0.050440451,
+            0.039738208,
+            0.038317763
+          ],
+          "peak_bytes": [
+            23175168,
+            27119616,
+            24379392
+          ],
+          "first_entry_seconds": [
+            0.00126148,
+            0.001185513,
+            0.001178427,
+            0.00117296,
+            0.001751207,
+            0.001270808,
+            0.001223527
+          ],
+          "node_bytes": 184,
+          "median_seconds": 0.039498085,
+          "median_peak_bytes": 24379392
+        },
+        "after/live-cached/8": {
+          "seconds": [
+            0.048756135,
+            0.051099472,
+            0.048836423,
+            0.048432689,
+            0.050958754,
+            0.048403212,
+            0.051211338
+          ],
+          "peak_bytes": [
+            29466624,
+            30179328,
+            29986816
+          ],
+          "first_entry_seconds": [
+            0.010969776,
+            0.010952679,
+            0.010488707,
+            0.010510704,
+            0.010640223,
+            0.010897341,
+            0.010419889
+          ],
+          "node_bytes": 184,
+          "median_seconds": 0.048836423,
+          "median_peak_bytes": 29986816
+        }
+      }
+    }
+  ]
+}

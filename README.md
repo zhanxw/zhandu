@@ -217,6 +217,8 @@ When piping output, use `--json`; interactive mode requires terminal input and o
 
 ## Performance
 
+[Linux and Windows GitHub Actions benchmarks](docs/performance/2026-12-03-actions/README.md) compare scan speed and peak memory before and after the optimizations. Linux shows measurable speed gains; Windows primarily shows lower memory use, with scan speed largely unchanged on these fixtures.
+
 Directory traversal and file metadata retrieval share a fixed-size Rayon work-stealing pool. macOS reads regular-file metadata in bulk, including UID/GID; Unix fallback reads resolve names relative to the parent directory. Live ownership updates propagate once per batch, and file nodes avoid inline empty owner maps. Sorted depth-first construction preserves deterministic hard-link attribution.
 
 Automatic concurrency is capped at eight workers, using macOS performance cores when available. Detected Linux rotational disks and macOS non-local mounts use at most two workers. Use `--threads` (1–256) to override these conservative defaults.
