@@ -58,5 +58,10 @@ with tempfile.TemporaryDirectory(prefix='vis-progressive-') as tmp:
         assert max(latencies)<3, max(latencies)
         assert hashlib.sha256(db.read_bytes()).digest()==digest
         print(json.dumps({'first_preview_seconds':round(first,3),'complete_seconds':round(elapsed,3),'preview_revisions':revisions,'max_http_seconds':round(max(latencies),3),'top_512_exact':True,'superseded_import':True,'source_unchanged':True},indent=2))
+        api('view',{'snapshot':1,'top':True,'refresh':True})
+        while not api('result')['preview']:time.sleep(.01)
+        stop_start=time.monotonic();proc.send_signal(signal.SIGINT);proc.wait(timeout=1.5)
+        print('Ctrl-C during import: %.3f s' % (time.monotonic()-stop_start))
     finally:
-        proc.send_signal(signal.SIGINT);proc.wait(timeout=10)
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGINT);proc.wait(timeout=2)

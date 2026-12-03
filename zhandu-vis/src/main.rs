@@ -1,4 +1,5 @@
 mod data;
+mod latest;
 mod preview;
 use clap::Parser;
 use rayon::prelude::*;
@@ -7,7 +8,7 @@ use serde_json::{Value, json};
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::PathBuf,
-    sync::{Arc, Mutex, mpsc},
+    sync::{Arc, Mutex},
     thread,
 };
 use tiny_http::{Header, Response, Server, StatusCode};
@@ -171,10 +172,13 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         preview: None,
         revision: 0,
     }));
+    let interrupts = Arc::new(Mutex::new(Vec::<rusqlite::InterruptHandle>::new()));
+    let worker_interrupts = Arc::clone(&interrupts);
     // Metadata enrichment never occupies the import/query worker. One active
     // job plus one queued job bounds filesystem concurrency and retained data.
     type MetadataJob = (u64, Value, PathBuf, Vec<(PathBuf, (i64, i64))>);
-    let (metadata_send, metadata_receive) = mpsc::sync_channel::<MetadataJob>(1);
+    let metadata_send = Arc::new(latest::Latest::<MetadataJob>::new());
+    let metadata_receive = Arc::clone(&metadata_send);
     let metadata_state = Arc::clone(&state);
     thread::Builder::new()
         .name("zhandu-vis-metadata".into())
@@ -183,7 +187,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .num_threads(2)
                 .build()
                 .unwrap();
-            for (id, mut value, root, jobs) in metadata_receive {
+            while let Some((id, mut value, root, jobs)) = metadata_receive.recv() {
                 for (chunk_index, chunk) in jobs.chunks(16).enumerate() {
                     if metadata_state.lock().unwrap().id != id {
                         break;
@@ -192,9 +196,19 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         chunk
                             .par_iter()
                             .map(|(path, identity)| {
-                                if metadata_state.lock().unwrap().id != id {
+                                let current_id = metadata_state.lock().unwrap().id;
+                                if current_id != id {
                                     None
                                 } else {
+                                    #[cfg(debug_assertions)]
+                                    if let Ok(delay) =
+                                        std::env::var("ZHANDU_VIS_TEST_METADATA_DELAY_MS")
+                                        && let Ok(ms) = delay.parse::<u64>()
+                                    {
+                                        thread::sleep(std::time::Duration::from_millis(
+                                            ms.min(2000),
+                                        ));
+                                    }
                                     data::live_mtime(&root, path, *identity)
                                 }
                             })
@@ -222,14 +236,15 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 }
             }
         })?;
-    let (send, receive) = mpsc::sync_channel::<Job>(1);
+    let send = Arc::new(latest::Latest::<Job>::new());
+    let receive = Arc::clone(&send);
     let shared = Arc::clone(&state);
     let path = database.clone();
     let worker = thread::Builder::new()
         .name("zhandu-vis-data".into())
         .spawn(move || {
             let mut store: Option<data::Store> = None;
-            for job in receive {
+            while let Some(job) = receive.recv() {
                 let update = |message: String| {
                     let mut s = shared.lock().unwrap();
                     if s.id == job.id {
@@ -251,6 +266,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     };
                     if r.refresh || store.as_ref().is_none_or(|s| s.snapshot.id != r.snapshot) {
                         store = None;
+                        worker_interrupts.lock().unwrap().clear();
                         store = Some(data::Store::import_progress(
                             &path,
                             r.snapshot,
@@ -264,6 +280,12 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                 }
                             },
                             &cancelled,
+                            &|connection| {
+                                worker_interrupts
+                                    .lock()
+                                    .unwrap()
+                                    .push(connection.get_interrupt_handle())
+                            },
                         )?);
                     }
                     let s = store.as_mut().unwrap();
@@ -291,11 +313,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     if r.metadata {
                         publish(value.clone());
                         let jobs = s.metadata_jobs(&value)?;
-                        metadata_send
-                            .try_send((job.id, value, s.snapshot.root_path.clone(), jobs))
-                            .map_err(
-                                |_| "Timestamp worker busy; choose another lens or retry shortly",
-                            )?;
+                        metadata_send.replace((job.id, value, s.snapshot.root_path.clone(), jobs));
                         return Ok(Value::Null);
                     }
                     Ok(value)
@@ -322,7 +340,14 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     }
     let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let flag = Arc::clone(&running);
-    ctrlc::set_handler(move || flag.store(false, std::sync::atomic::Ordering::Relaxed))?;
+    let stop_state = Arc::clone(&state);
+    ctrlc::set_handler(move || {
+        flag.store(false, std::sync::atomic::Ordering::Relaxed);
+        stop_state.lock().unwrap().id = u64::MAX;
+        for handle in interrupts.lock().unwrap().iter() {
+            handle.interrupt();
+        }
+    })?;
     let mut next = 0;
     while running.load(std::sync::atomic::Ordering::Relaxed) {
         let Some(mut request) = server.recv_timeout(std::time::Duration::from_millis(100))? else {
@@ -418,28 +443,20 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         next += 1;
                         // The server is responsive while one bounded data worker runs.
                         let mut s = state.lock().unwrap();
-                        match send.try_send(Job {
+                        s.id = next;
+                        s.progress = "Queued".into();
+                        s.result = None;
+                        s.preview = None;
+                        s.revision = 0;
+                        send.replace(Job {
                             id: next,
                             request: r,
-                        }) {
-                            Ok(()) => {
-                                s.id = next;
-                                s.progress = "Queued".into();
-                                s.result = None;
-                                s.preview = None;
-                                s.revision = 0;
-                                (
-                                    202,
-                                    "application/json",
-                                    serde_json::to_vec(&json!({"id":next}))?,
-                                )
-                            }
-                            Err(_) => (
-                                429,
-                                "application/json",
-                                br#"{"error":"Viewer busy; retry shortly"}"#.to_vec(),
-                            ),
-                        }
+                        });
+                        (
+                            202,
+                            "application/json",
+                            serde_json::to_vec(&json!({"id":next}))?,
+                        )
                     }
                     _ => (
                         400,
@@ -457,8 +474,16 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         respond(request, status, mime, body);
     }
     state.lock().unwrap().id = u64::MAX;
-    drop(send);
-    let _ = worker.join();
+    send.close();
+    // A filesystem/OS call may be uninterruptible. Never make Ctrl-C wait
+    // indefinitely for a worker; ordinary SQLite work is interrupted above.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    while !worker.is_finished() && std::time::Instant::now() < deadline {
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if worker.is_finished() {
+        let _ = worker.join();
+    }
     Ok(())
 }
 fn respond(request: tiny_http::Request, status: u16, mime: &str, body: Vec<u8>) {

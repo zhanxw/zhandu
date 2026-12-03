@@ -1,26 +1,27 @@
-The first release of **zhandu-vis**, an independent, read-only browser companion for zhandu scan caches.
+**zhandu-vis 0.1.1** adds progressive previews and fixes lens switching during slow timestamp reads.
 
-- Eight lenses: cushioned treemap, sunburst, icicle, circle packing, weighted Voronoi treemap, Sankey, age–size scatter, and Hilbert map.
-- Directory navigation, saved-root selection, user/group ID or SID filters, and allocated/apparent sizes.
-- Bounded chart data and grouping of small entries; tested against synthetic million-file caches. Exact cached totals retain grouped bytes.
-- Private disk-backed index; the viewer never modifies the source database or runs inside the zhandu scanner. Optional live timestamps use two viewer-owned workers for at most 512 files.
-- Localhost by default, optional `--host 0.0.0.0`, IPv6 support, per-launch token authentication, and same-origin checks. Network access uses plain HTTP; use a trusted network or SSH tunnel.
-- Embedded offline frontend: Node.js is not required to build or run the published crate.
+- Largest-512 previews appear while the saved cache imports; pause/resume updates or switch to all-entry totals.
+- Shared result locks are released before filesystem reads, keeping HTTP requests responsive even when metadata is slow.
+- Timestamp enrichment runs separately from cached-size queries. Switching away from Age–size scatter supersedes its request, so late timestamp results cannot replace the selected lens.
+- Both work queues retain only the latest pending request instead of rejecting new input with “Viewer busy.” Filesystem concurrency remains bounded to two workers; a blocked filesystem call does not block ordinary views.
+- Regression tests switch scatter → Sankey/icicle while metadata calls are deliberately delayed, submit a burst of requests, and verify stale results are ignored. Delay injection exists only in debug builds, not release binaries.
+- Ctrl+C interrupts active SQLite work and cancels pending requests. Shutdown waits at most 250 ms for the data worker rather than hanging behind long operations. If an OS call cannot finish, private temporary files may remain.
+- Million-file preview and browser interaction tests pass. The source cache is read-only and zhandu’s scanner remains unchanged.
 
 ## Install or upgrade
 
-```sh
-cargo install zhandu-vis --locked
-zhandu-vis
-```
-
-Without Cargo, download the archive for your OS and architecture, verify its SHA-256 against `SHA256SUMS`, extract it, and run `zhandu-vis` (`zhandu-vis.exe` on Windows). Finish a scan in zhandu first, or use `--database PATH` to select an existing schema-v2/v3 cache from the same operating system.
-
-Binaries: Linux x64 (glibc 2.35+) / ARM64 (glibc 2.39+), macOS Intel / Apple Silicon, and Windows x64. No notarization or Authenticode signing is provided.
+macOS / Linux:
 
 ```sh
-zhandu-vis --database /path/to/scans.sqlite3
-zhandu-vis --host 0.0.0.0 --port 6174 --no-open
+curl -fsSL https://raw.githubusercontent.com/zhanxw/zhandu/main/zhandu-vis/install.sh | sh
 ```
 
-For remote access, substitute the server address in the printed URL and retain the `#TOKEN` fragment. The existing zhandu installation scripts continue to install the terminal program only. This companion release is deliberately not the repository's "latest" release, preserving those installers.
+Windows x64 (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/zhanxw/zhandu/main/zhandu-vis/install.ps1 | iex
+```
+
+Stop the old viewer before upgrading, then run `zhandu-vis` and open its newly printed URL. Downloads are checksum-verified. With Rust installed: `cargo install zhandu-vis --locked`.
+
+Binaries: Linux x64 (glibc 2.35+) / ARM64 (glibc 2.39+), macOS Intel / Apple Silicon, and Windows x64. The companion release preserves the terminal program’s separate latest-release installer.

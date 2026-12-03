@@ -69,6 +69,8 @@ jobs:
           npx playwright install --with-deps chromium
           node browser-test.mjs
           node progressive-test.mjs
+          cargo build --locked --manifest-path ../Cargo.toml
+          VIS_BINARY="$PWD/../target/debug/zhandu-vis" node responsiveness-test.mjs
           VIS_HOST=0.0.0.0 node browser-test.mjs
           cd ..
           python3 scripts/test_network.py target/release/zhandu-vis

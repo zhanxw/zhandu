@@ -112,9 +112,17 @@ pub struct Store {
 impl Store {
     #[cfg(test)]
     pub fn import(path: &Path, id: i64, progress: &dyn Fn(String)) -> Result<Self> {
-        Self::import_progress(path, id, progress, "allocated", "all", "", &|_| {}, &|| {
-            false
-        })
+        Self::import_progress(
+            path,
+            id,
+            progress,
+            "allocated",
+            "all",
+            "",
+            &|_| {},
+            &|| false,
+            &|_| {},
+        )
     }
     #[allow(clippy::too_many_arguments)]
     pub fn import_progress(
@@ -126,11 +134,14 @@ impl Store {
         owner: &str,
         publish: &dyn Fn(serde_json::Value),
         cancelled: &dyn Fn() -> bool,
+        register: &dyn Fn(&Connection),
     ) -> Result<Self> {
         let mut src = source(path)?;
+        register(&src);
         let snap = snapshot(&src, id)?;
         let file = tempfile::NamedTempFile::new()?;
         let mut db = Connection::open(file.path())?;
+        register(&db);
         db.execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-8192; PRAGMA temp_store=FILE;
         CREATE TABLE nodes(id INTEGER PRIMARY KEY,parent INTEGER,name BLOB NOT NULL,uid TEXT,gid TEXT,is_dir INTEGER,symlink INTEGER,dev INTEGER,ino INTEGER,a INTEGER,p INTEGER,ta INTEGER,tp INTEGER,cnt INTEGER);")?;
         let mut last = -1;
@@ -232,6 +243,9 @@ impl Store {
             return Err("Snapshot has no entries".into());
         }
         drop(src);
+        if cancelled() {
+            return Err("Request superseded".into());
+        }
         progress("Indexing private viewer database".into());
         db.execute_batch(
             "CREATE INDEX parent_idx ON nodes(parent); CREATE INDEX dirs_idx ON nodes(is_dir,id);",
@@ -612,6 +626,7 @@ mod tests {
             "2",
             &|v| previews.borrow_mut().push(v),
             &|| false,
+            &|_| {},
         )
         .unwrap();
         let previews = previews.borrow();
@@ -639,7 +654,8 @@ mod tests {
                 "all",
                 "",
                 &|_| panic!("cancelled import published"),
-                &|| true
+                &|| true,
+                &|_| {},
             )
             .is_err()
         );

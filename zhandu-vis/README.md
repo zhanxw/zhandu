@@ -6,7 +6,7 @@ A separate, read-only browser companion for zhandu. Eight lenses explore saved d
 
 [Watch the 14-second introduction](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-intro.mp4). Synthetic sample data; file sizes are illustrative.
 
-[GitHub release and binaries](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.0) · [crates.io](https://crates.io/crates/zhandu-vis)
+[GitHub release and binaries](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.1) · [crates.io](https://crates.io/crates/zhandu-vis)
 
 ## Install and run
 
@@ -40,7 +40,7 @@ $env:ZHANDU_VIS_VERSION='v0.1.0'; irm https://raw.githubusercontent.com/zhanxw/z
 
 Unset `ZHANDU_VIS_VERSION` before upgrading to the latest (`unset ZHANDU_VIS_VERSION` in a Unix shell; `Remove-Item Env:ZHANDU_VIS_VERSION` in PowerShell). Full tags such as `zhandu-vis-v0.1.0` are also accepted. Latest-version discovery uses the GitHub API; if it is rate-limited, retry later or pin a known version.
 
-Prebuilt targets: Linux x64 (glibc 2.35+) and ARM64 (glibc 2.39+), macOS Intel and Apple Silicon, and Windows x64. Alpine/musl and other Windows architectures need a source build. You can also [download an archive manually](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.0). The terminal program and companion have separate installers and upgrade independently.
+Prebuilt targets: Linux x64 (glibc 2.35+) and ARM64 (glibc 2.39+), macOS Intel and Apple Silicon, and Windows x64. Alpine/musl and other Windows architectures need a source build. You can also [download an archive manually](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.1). The terminal program and companion have separate installers and upgrade independently.
 
 Alternatively, install or upgrade with Rust 1.89+:
 
@@ -124,7 +124,7 @@ The page displays the largest 512 regular files **found so far** after the first
 - Hierarchy previews retain up to three ancestor directory levels for each selected file. Deeper paths are folded into leaf labels. The top-file hierarchy has at most 2,049 nodes; Voronoi and Sankey still group it to their smaller drawing budgets.
 - **Pause visual updates** freezes the display while background work continues. **Resume** displays the newest available result. Lens controls work during import; directory navigation becomes available after indexing.
 - After import and indexing, rankings cover the entire selected scope. Navigating into a directory recomputes its largest 512 files. **All entries (grouped)** restores full cached directory totals and the original bounded hierarchy; during a new import it also shows a clearly labeled top-file preview first.
-- Scatter initially shows cached sizes without timestamps. A separate metadata coordinator with two filesystem workers publishes timestamps in batches. It cannot block ordinary view queries. Superseded timestamp work is skipped between filesystem calls; an already-blocked filesystem call cannot be forcibly cancelled. One waiting metadata job is allowed; a full queue produces a retry message.
+- Scatter initially shows cached sizes without timestamps. A separate metadata coordinator with two filesystem workers publishes timestamps in batches. It cannot block ordinary view queries. Superseded timestamp work is skipped between filesystem calls; an already-blocked filesystem call cannot be forcibly cancelled. One waiting metadata job is retained; newer requests replace obsolete pending work. Switching away from scatter immediately requests cached-size results and ignores late timestamp updates.
 - Replacing a request cancels an obsolete import between batches. Private indexing/aggregation already in progress may still finish before the next request runs. Tabs still share one current result; this is not multi-session isolation.
 
 The hierarchy table lists selected directory/file totals; scatter and Hilbert list the selected files individually. Progress is provisional until validation/indexing completes; any import failure remains visible as an error.
@@ -148,9 +148,9 @@ This is an **independent Cargo package** with its own lockfile and build output.
 
 The viewer opens the source SQLite database **read-only**, copies 4,096 entries at a time into a private temporary database, and closes the source after import. Each source read transaction is limited to one batch; imports yield between batches and verify snapshot generation to avoid mixing scans. If zhandu replaces a snapshot during import, refresh to retry.
 
-All indexing, owner filtering, aggregation, sorting, and visualization queries use the private copy. It is removed after an orderly Ctrl-C shutdown. Temporary files can remain after a forced termination. The viewer does not create indexes, change journal mode, or migrate the source cache.
+All indexing, owner filtering, aggregation, sorting, and visualization queries use the private copy. Ctrl-C interrupts active SQLite work and cancels pending requests, waiting at most 250 ms for the data worker. The private copy is normally removed during shutdown; temporary files can remain if a worker cannot finish within that grace period or after forced termination. The viewer does not create indexes, change journal mode, or migrate the source cache.
 
-One background data worker handles imports and queries; the request queue holds at most one waiting job. The HTTP loop remains responsive. Only the scatter lens requests live filesystem metadata, for at most 512 selected files on two workers managed independently of the data worker. It does not perform a second filesystem walk. Paths replaced with symlinks are skipped; metadata is best-effort and can change during access. Unix inode/device identity is checked; Windows timestamps lack that identity check.
+One background data worker handles imports and queries; the request queue retains only the newest waiting job, replacing obsolete pending work rather than returning “Viewer busy.” The HTTP loop remains responsive. Only the scatter lens requests live filesystem metadata, for at most 512 selected files on two workers managed independently of the data worker. It does not perform a second filesystem walk. Paths replaced with symlinks are skipped; metadata is best-effort and can change during access. Unix inode/device identity is checked; Windows timestamps lack that identity check.
 
 There is **no added work in zhandu's scanning path**. As separate processes, both programs still share CPU, RAM, and disk bandwidth. For strict performance measurements, run the viewer after zhandu finishes. Network filesystems may make live timestamp reads slow even with two workers.
 
@@ -175,6 +175,8 @@ npm ci --prefix zhandu-vis/web
 npm test --prefix zhandu-vis/web
 node zhandu-vis/web/browser-test.mjs
 node zhandu-vis/web/progressive-test.mjs
+cargo build --locked --manifest-path zhandu-vis/Cargo.toml
+VIS_BINARY="$PWD/zhandu-vis/target/debug/zhandu-vis" node zhandu-vis/web/responsiveness-test.mjs
 python3 zhandu-vis/scripts/test_progressive.py zhandu-vis/target/release/zhandu-vis
 python3 zhandu-vis/scripts/test_network.py zhandu-vis/target/release/zhandu-vis
 python3 zhandu-vis/scripts/benchmark.py zhandu-vis/target/release/zhandu-vis --files 1000000
@@ -187,3 +189,5 @@ The frontend bundle is checked in. To change visualization dependencies, update 
 ## Demo production
 
 The introduction combines the existing terminal recording with a real browser walkthrough of all eight lenses, an owner filter, and directory navigation. See [recording and composition instructions](../docs/demo/README.md). It uses only synthetic data, without revealing personal filesystem contents.
+
+The responsiveness regression uses a debug-only metadata delay to verify lens switching while filesystem workers are occupied, latest-request replacement, and rejection of stale results. Release binaries contain no delay hook.

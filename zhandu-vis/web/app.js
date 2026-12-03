@@ -11,7 +11,7 @@ const lenses=[
  ['scatter','Age–size scatter','Large files by live modification age and saved size. Age does not imply disuse.'],
  ['hilbert','Hilbert map','A space-filling curve maps large files into contiguous blocks; each tile represents equal bytes.']
 ];
-let lens='treemap',data=null,node=0,generation=0,worker=null,resizeTimer,paused=false,pending=null;
+let lens='treemap',data=null,node=0,generation=0,worker=null,resizeTimer,paused=false,pending=null,activeMetadata=false,submissions=Promise.resolve();
 const palette=['#86bf9e','#d9b56d','#74aeb8','#c18b79','#a79ac7','#9fc775','#d29db2','#77a6d1'];
 const color=e=>e.id<0?'#52645e':palette[Math.abs(e.id)%palette.length];
 const metric=()=>$('metric').value;
@@ -22,19 +22,22 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function roots(){const snapshots=await api('snapshots');const previous=$('snapshot').value;$('snapshot').replaceChildren();for(const s of snapshots){const o=new Option(`${s.root} · ${new Date(s.saved*1000).toLocaleString()}${s.errors?' · incomplete':''}`,s.id);$('snapshot').add(o);}if([...$('snapshot').options].some(o=>o.value===previous))$('snapshot').value=previous;if(!snapshots.length)throw Error('No saved scans. Run zhandu, finish a scan, then reopen this viewer.');}
 async function load(refresh=false){const g=++generation;pending=null;status('Loading view…');$('chart').style.opacity='.45';try {
  const request={snapshot:Number($('snapshot').value),node,kind:$('kind').value,owner:$('owner').value.trim(),metric:metric(),files:['scatter','hilbert'].includes(lens),metadata:lens==='scatter',refresh,top:$('scope').value==='top'};
- let job;for(let attempt=0;attempt<10;attempt++){try{job=await api('view',{method:'POST',body:JSON.stringify(request)});break;}catch(e){if(!e.message.includes('busy'))throw e;await sleep(500);if(g!==generation)return;}}
- if(!job)throw Error('Viewer busy. Try again after the current import.');
+ activeMetadata=request.metadata;
+ // Serialize submissions so a late HTTP request cannot supersede a newer click.
+ const submit=submissions.catch(()=>{}).then(()=>g===generation?api('view',{method:'POST',body:JSON.stringify(request)}):null);
+ submissions=submit;
+ const job=await submit;if(g!==generation||!job)return;
  let revision=-1;
- while(g===generation){const s=await api('result');if(s.id>job.id){throw Error('Another view replaced this request. Select Refresh to reload.');}if(s.id===job.id){
+ while(g===generation){const s=await api('result');if(g!==generation)return;if(s.id>job.id){throw Error('Another view replaced this request. Select Refresh to reload.');}if(s.id===job.id){
   status(paused?'Visual updates paused · background processing continues':s.progress);
   if(s.preview && s.revision!==revision){revision=s.revision;present(s.preview);}
-  if(s.result){if(s.result.error)throw Error(s.result.error);present(s.result.data);if(!paused)status('Saved snapshot · read-only');
+  if(s.result){activeMetadata=false;if(s.result.error)throw Error(s.result.error);present(s.result.data);if(!paused)status('Saved snapshot · read-only');
    if((lens==='scatter'&&!request.metadata)||(lens==='hilbert'&&!request.files&&!request.top)){load();}break;
   }
  }await sleep(250);}
  }catch(e){if(g===generation){status(e.message,true);}}finally{if(g===generation)$('chart').style.opacity='1';}}
 function navigate(id){if(id<0 || data?.preview)return;node=id;load();}
-function setLens(key){lens=key;for(const b of $('lenses').children)b.setAttribute('aria-pressed',b.dataset.lens===key);if(data && (data.preview || !['scatter','hilbert'].includes(key))){render();}else load();}
+function setLens(key){lens=key;for(const b of $('lenses').children)b.setAttribute('aria-pressed',b.dataset.lens===key);if(activeMetadata&&key!=='scatter'){if(data)render();load();}else if(data && (data.preview || !['scatter','hilbert'].includes(key))){render();}else load();}
 for(const [key,label] of lenses){const b=document.createElement('button');b.textContent=label;b.dataset.lens=key;b.setAttribute('aria-pressed',key===lens);b.onclick=()=>setLens(key);$('lenses').append(b);}
 $('scope').onchange=()=>load();
 $('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume visual updates':'Pause visual updates';$('pause').setAttribute('aria-pressed',paused);if(!paused&&pending){data=pending;pending=null;render();status(data.preview?'Preview · background processing continues':'Saved snapshot · read-only');}};
