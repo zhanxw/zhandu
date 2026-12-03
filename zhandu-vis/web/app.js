@@ -11,7 +11,7 @@ const lenses=[
  ['scatter','Age–size scatter','Large files by live modification age and saved size. Age does not imply disuse.'],
  ['hilbert','Hilbert map','A space-filling curve maps large files into contiguous blocks; each tile represents equal bytes.']
 ];
-let lens='treemap',data=null,node=0,generation=0,worker=null,resizeTimer;
+let lens='treemap',data=null,node=0,generation=0,worker=null,resizeTimer,paused=false,pending=null;
 const palette=['#86bf9e','#d9b56d','#74aeb8','#c18b79','#a79ac7','#9fc775','#d29db2','#77a6d1'];
 const color=e=>e.id<0?'#52645e':palette[Math.abs(e.id)%palette.length];
 const metric=()=>$('metric').value;
@@ -20,28 +20,40 @@ function status(text,error=false){$('status').textContent=text;$('status').class
 async function api(path,options={}){const r=await fetch('/api/'+path,{...options,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});const j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j;}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function roots(){const snapshots=await api('snapshots');const previous=$('snapshot').value;$('snapshot').replaceChildren();for(const s of snapshots){const o=new Option(`${s.root} · ${new Date(s.saved*1000).toLocaleString()}${s.errors?' · incomplete':''}`,s.id);$('snapshot').add(o);}if([...$('snapshot').options].some(o=>o.value===previous))$('snapshot').value=previous;if(!snapshots.length)throw Error('No saved scans. Run zhandu, finish a scan, then reopen this viewer.');}
-async function load(refresh=false){const g=++generation;status('Loading view…');$('chart').style.opacity='.45';try {
- const request={snapshot:Number($('snapshot').value),node,kind:$('kind').value,owner:$('owner').value.trim(),metric:metric(),files:['scatter','hilbert'].includes(lens),metadata:lens==='scatter',refresh};
+async function load(refresh=false){const g=++generation;pending=null;status('Loading view…');$('chart').style.opacity='.45';try {
+ const request={snapshot:Number($('snapshot').value),node,kind:$('kind').value,owner:$('owner').value.trim(),metric:metric(),files:['scatter','hilbert'].includes(lens),metadata:lens==='scatter',refresh,top:$('scope').value==='top'};
  let job;for(let attempt=0;attempt<10;attempt++){try{job=await api('view',{method:'POST',body:JSON.stringify(request)});break;}catch(e){if(!e.message.includes('busy'))throw e;await sleep(500);if(g!==generation)return;}}
  if(!job)throw Error('Viewer busy. Try again after the current import.');
- while(g===generation){const s=await api('result');if(s.id>job.id){throw Error('Another view replaced this request. Select Refresh to reload.');}if(s.id===job.id){status(s.progress);if(s.result){if(s.result.error)throw Error(s.result.error);data=s.result.data;render();status('Saved snapshot · read-only');break;}}await sleep(250);}
+ let revision=-1;
+ while(g===generation){const s=await api('result');if(s.id>job.id){throw Error('Another view replaced this request. Select Refresh to reload.');}if(s.id===job.id){
+  status(paused?'Visual updates paused · background processing continues':s.progress);
+  if(s.preview && s.revision!==revision){revision=s.revision;present(s.preview);}
+  if(s.result){if(s.result.error)throw Error(s.result.error);present(s.result.data);if(!paused)status('Saved snapshot · read-only');
+   if((lens==='scatter'&&!request.metadata)||(lens==='hilbert'&&!request.files&&!request.top)){load();}break;
+  }
+ }await sleep(250);}
  }catch(e){if(g===generation){status(e.message,true);}}finally{if(g===generation)$('chart').style.opacity='1';}}
-function navigate(id){if(id<0)return;node=id;load();}
-function setLens(key){lens=key;for(const b of $('lenses').children)b.setAttribute('aria-pressed',b.dataset.lens===key);if(data && !['scatter','hilbert'].includes(key)){render();}else load();}
+function navigate(id){if(id<0 || data?.preview)return;node=id;load();}
+function setLens(key){lens=key;for(const b of $('lenses').children)b.setAttribute('aria-pressed',b.dataset.lens===key);if(data && (data.preview || !['scatter','hilbert'].includes(key))){render();}else load();}
 for(const [key,label] of lenses){const b=document.createElement('button');b.textContent=label;b.dataset.lens=key;b.setAttribute('aria-pressed',key===lens);b.onclick=()=>setLens(key);$('lenses').append(b);}
+$('scope').onchange=()=>load();
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume visual updates':'Pause visual updates';$('pause').setAttribute('aria-pressed',paused);if(!paused&&pending){data=pending;pending=null;render();status(data.preview?'Preview · background processing continues':'Saved snapshot · read-only');}};
+function present(value){if(paused){pending=value;return;}data=value;$('chart').style.opacity='1';render();}
 $('snapshot').onchange=()=>{node=0;load(true);};$('metric').onchange=()=>load();$('kind').onchange=()=>{$('owner-label').hidden=$('apply').hidden=$('kind').value==='all';$('owner').value='';updateOwners();if($('kind').value==='all')load();};$('apply').onclick=()=>load();$('owner').onkeydown=e=>{if(e.key==='Enter')load();};$('refresh').onclick=async()=>{try{await roots();node=0;await load(true);}catch(e){status(e.message,true);}};
 function updateOwners(){if(!data)return;const list=$('kind').value==='gid'?data.groups:data.users;$('owners').replaceChildren(...list.map(o=>new Option(`${o.id} · ${size(o.bytes)}`,o.id)));}
-function tooltip(event,e){const t=$('tooltip');t.textContent=`${e.path||e.name}\n${size(e[metric()])} · ${e.count.toLocaleString()} entries${e.directory?'\nClick to explore':''}${e.modified!=null?'\nModified (live): '+new Date(e.modified*1000).toLocaleString():''}`;t.hidden=false;t.style.left=Math.min(event.clientX+12,innerWidth-350)+'px';t.style.top=Math.min(event.clientY+12,innerHeight-120)+'px';}
+function tooltip(event,e){const t=$('tooltip');t.textContent=`${e.path||e.name}\n${size(e[metric()])} · ${e.count.toLocaleString()} entries${e.directory?(data.preview?'\nNavigation available after indexing':'\nClick to explore'):''}${e.modified!=null?'\nModified (live): '+new Date(e.modified*1000).toLocaleString():''}`;t.hidden=false;t.style.left=Math.min(event.clientX+12,innerWidth-350)+'px';t.style.top=Math.min(event.clientY+12,innerHeight-120)+'px';}
 function marks(selection,access=d=>d.data){selection.attr('class','mark').on('mousemove',(ev,d)=>tooltip(ev,access(d))).on('mouseleave',()=>$('tooltip').hidden=true).on('click',(_,d)=>{const e=access(d);if(e.directory)navigate(e.id);});selection.append('title').text(d=>`${access(d).name}: ${size(access(d)[metric()])}`);return selection;}
 function render(){if(!data)return;if(worker){worker.terminate();worker=null;}$('tooltip').hidden=true;const [,title,description]=lenses.find(l=>l[0]===lens);$('lens-title').textContent=title;$('description').textContent=description;
- $('total').textContent=size(data.tree[metric()]);$('total-label').textContent=`${metric()} in this view`;
+ $('total').textContent=size(data.tree[metric()]);$('total-label').textContent=`${metric()} in ${data.top?'selected files':'this view'}`;
  $('snapshot-info').textContent=`Saved ${new Date(data.snapshot.saved*1000).toLocaleString()} · ${data.snapshot.errors?`INCOMPLETE: ${data.snapshot.errors} scan errors`:'Completed scan'} · Filter: ${data.filter.kind==='all'?'All owners':(data.filter.kind==='uid'?'User ':'Group ')+data.filter.owner} · Owner IDs are from the cache. Refresh reads the latest saved scan, not live scan progress.`;
- $('breadcrumbs').replaceChildren();data.breadcrumbs.forEach((c,i)=>{if(i){const s=document.createElement('span');s.textContent='/';$('breadcrumbs').append(s);}const b=document.createElement('button');b.textContent=c.name;b.onclick=()=>navigate(c.id);$('breadcrumbs').append(b);});updateOwners();
+ if(data.preview)$('snapshot-info').textContent+=` Preview · ${data.processed.toLocaleString()} entries processed · ${data.selection_complete?'largest-file selection complete; preparing full exploration':'largest files found so far; selection may change'}. Directory navigation becomes available when indexing finishes.`;
+ $('breadcrumbs').replaceChildren();data.breadcrumbs.forEach((c,i)=>{if(i){const s=document.createElement('span');s.textContent='/';$('breadcrumbs').append(s);}const b=document.createElement('button');b.disabled=!!data.preview;b.textContent=c.name;b.onclick=()=>navigate(c.id);$('breadcrumbs').append(b);});updateOwners();
  const entries=['scatter','hilbert'].includes(lens)?data.files:(data.tree.children.length?data.tree.children:[data.tree]);
- $('rows').replaceChildren();for(const e of entries){const tr=document.createElement('tr');const name=document.createElement('td');const b=document.createElement(e.directory?'button':'span');b.textContent=(e.directory?'▸ ':'')+e.name;if(e.directory)b.onclick=()=>navigate(e.id);if(e.path)b.title=e.path;name.append(b);tr.append(name);for(const v of [size(e[metric()]),data.tree[metric()]?`${(e[metric()]/data.tree[metric()]*100).toFixed(1)}%`:'—',e.count.toLocaleString()]){const td=document.createElement('td');td.textContent=v;tr.append(td);}$('rows').append(tr);}
+ $('rows').replaceChildren();for(const e of entries){const tr=document.createElement('tr');const name=document.createElement('td');const b=document.createElement(e.directory?'button':'span');b.textContent=(e.directory?'▸ ':'')+e.name;if(e.directory){b.disabled=!!data.preview;b.onclick=()=>navigate(e.id);}if(e.path)b.title=e.path;name.append(b);tr.append(name);for(const v of [size(e[metric()]),data.tree[metric()]?`${(e[metric()]/data.tree[metric()]*100).toFixed(1)}%`:'—',e.count.toLocaleString()]){const td=document.createElement('td');td.textContent=v;tr.append(td);}$('rows').append(tr);}
  const chart=$('chart');chart.replaceChildren();const W=Math.max(300,chart.clientWidth),H=chart.clientHeight;
  $('count').textContent=`${data.tree.count.toLocaleString()} entries`;
  $('coverage').textContent='Colors identify entries; size encodes space. Small entries and directory overhead are grouped as Other. Open a directory to reveal more detail.';
+ if(data.top)$('coverage').textContent=topCoverage();
  if(!data.tree[metric()]){const p=document.createElement('div');p.className='empty';p.textContent='No bytes match this owner and size metric.';chart.append(p);return;}
  const svg=d3.select(chart).append('svg').attr('viewBox',`0 0 ${W} ${H}`).attr('role','img').attr('aria-label',title);
  const root=d3.hierarchy(data.tree,d=>(d.children||[]).filter(c=>c[metric()]>0)).sum(d=>d.children?.length?0:d[metric()]).sort((a,b)=>b.value-a.value);
@@ -70,11 +82,11 @@ function render(){if(!data)return;if(worker){worker.terminate();worker=null;}$('
   const timeout=setTimeout(()=>{if(worker===thisWorker){worker.terminate();worker=null;status('Voronoi layout timed out. Try opening a smaller directory.',true);}},8000);
   worker.onmessage=({data:result})=>{clearTimeout(timeout);if(worker!==thisWorker)return;worker.terminate();worker=null;if(result.error){status('Voronoi: '+result.error,true);return;}
    marks(svg.selectAll('path').data(result.cells).join('path').attr('d',d=>'M'+d.polygon.map(p=>p.join(',')).join('L')+'Z').attr('fill',d=>color(d.entry)).attr('stroke','#101717').attr('stroke-width',2),d=>d.entry);
-   svg.selectAll('text').data(result.cells.filter(d=>Math.abs(d3.polygonArea(d.polygon))>5000)).join('text').attr('transform',d=>`translate(${d3.polygonCentroid(d.polygon)})`).attr('text-anchor','middle').text(d=>short(d.entry.name,18));$('coverage').textContent='Weighted Voronoi · up to 40 regions · approximate area; exact bytes remain in the table.';
+   svg.selectAll('text').data(result.cells.filter(d=>Math.abs(d3.polygonArea(d.polygon))>5000)).join('text').attr('transform',d=>`translate(${d3.polygonCentroid(d.polygon)})`).attr('text-anchor','middle').text(d=>short(d.entry.name,18));$('coverage').textContent='Weighted Voronoi · up to 40 regions · approximate area; exact bytes remain in the table.'+(data.top?' '+topCoverage():'');
   };worker.onerror=()=>{clearTimeout(timeout);status('Voronoi worker failed; other lenses remain available.',true);};worker.postMessage({tree:boundedTree(data.tree,metric(),40),metric:metric(),width:W,height:H});
  }else if(lens==='sankey'){
   const flowRoot=d3.hierarchy(boundedTree(data.tree,metric(),40)).sum(d=>d.children?.length?0:d[metric()]);
-  $('coverage').textContent='Up to 40 terminal flows; entries below 0.1% of their parent are grouped. Colors identify entries. Owner filters apply to every flow.';
+  $('coverage').textContent='Up to 40 terminal flows; entries below 0.1% of their parent are grouped. Colors identify entries. Owner filters apply to every flow.'+(data.top?' '+topCoverage():'');
   const ns=flowRoot.descendants(),nodes=ns.map((n,i)=>({key:i,entry:n.data})),lookup=new Map(ns.map((n,i)=>[n,i]));const links=ns.slice(1).filter(n=>n.value>0).map(n=>({source:lookup.get(n.parent),target:lookup.get(n),value:n.value}));
   if(!links.length){svg.append('text').attr('x',20).attr('y',35).text('Open a directory with children to see flows.');return;}
   const graph=d3.sankey().nodeId(d=>d.key).nodeWidth(12).nodePadding(8).extent([[4,12],[W-4,H-12]])({nodes,links});
@@ -88,7 +100,7 @@ function render(){if(!data)return;if(worker){worker.terminate();worker=null;}$('
   svg.append('g').attr('class','axis').attr('transform',`translate(0,${H-55})`).call(d3.axisBottom(x).ticks(6).tickFormat(d=>d.toLocaleString()));svg.append('g').attr('class','axis').attr('transform','translate(85,0)').call(d3.axisLeft(y).ticks(5,size));
   marks(svg.selectAll('circle').data(points).join('circle').attr('cx',e=>x(Math.max(0,(now-e.modified)/86400))).attr('cy',e=>y(e[metric()])).attr('r',5).attr('fill',color).attr('opacity',.85),e=>e);
   svg.append('text').attr('x',W/2).attr('y',H-10).attr('text-anchor','middle').text('Days since modification (compressed scale)');
-  $('coverage').textContent=`${points.length} of ${data.files.length} selected large files have readable live timestamps. Sizes are from the saved scan. Missing, replaced, or inaccessible files are omitted. ${fileCoverage()}`;
+  $('coverage').textContent=`${data.preview?'Preview: timestamps will load after indexing. ':''}${points.length} of ${data.files.length} selected large files have readable live timestamps. Sizes are from the saved scan. Missing, replaced, or inaccessible files are omitted. ${fileCoverage()}`;
  }else if(lens==='hilbert'){
   const entries=[...data.files].sort((a,b)=>a.name.localeCompare(b.name));const represented=entries.reduce((s,e)=>s+e[metric()],0),rest=Math.max(0,root.value-represented);
   if(rest)entries.push({id:-1,name:'Other files / directory overhead',allocated:metric()==='allocated'?rest:0,apparent:metric()==='apparent'?rest:0,count:0,directory:false});
@@ -98,7 +110,8 @@ function render(){if(!data)return;if(worker){worker.terminate();worker=null;}$('
   $('coverage').textContent=`64 × 64 Hilbert grid · each tile ≈ ${size(root.value/4096)}. Files ordered by name; this does not represent physical disk locations. ${fileCoverage()}`;
  }
 }
-function fileCoverage(){const bytes=data.files.reduce((s,e)=>s+e[metric()],0);return `Largest ${data.files.length} files represent ${data.tree[metric()]?(100*bytes/data.tree[metric()]).toFixed(1):0}% of this view; selection capped at 512.`;}
+function topCoverage(){const percent=data.scope_bytes?100*data.tree[metric()]/data.scope_bytes:0;return `Largest ${data.files.length} files ${data.preview&&!data.selection_complete?'found so far ':''}represent ${percent.toFixed(1)}% of ${data.preview&&!data.selection_complete?'processed bytes':'scope bytes'}. Chart areas show selected files only; directory overhead and unselected files are excluded.`;}
+function fileCoverage(){if(data.top)return topCoverage();const bytes=data.files.reduce((s,e)=>s+e[metric()],0);return `Largest ${data.files.length} files represent ${data.tree[metric()]?(100*bytes/data.tree[metric()]).toFixed(1):0}% of this view; selection capped at 512.`;}
 function short(s,n){n=Math.max(4,Math.floor(n));return s.length>n?s.slice(0,n-1)+'…':s;}
 window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(render,150);});
 try{await roots();await load();}catch(e){status(e.message,true);}

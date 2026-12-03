@@ -1,5 +1,7 @@
 mod data;
+mod preview;
 use clap::Parser;
+use rayon::prelude::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -46,6 +48,8 @@ struct ViewRequest {
     metadata: bool,
     #[serde(default)]
     refresh: bool,
+    #[serde(default)]
+    top: bool,
 }
 fn all() -> String {
     "all".into()
@@ -61,6 +65,8 @@ struct State {
     id: u64,
     progress: String,
     result: Option<Value>,
+    preview: Option<Value>,
+    revision: u64,
 }
 fn parse_host(value: &str) -> Result<IpAddr, String> {
     if value.eq_ignore_ascii_case("localhost") {
@@ -162,7 +168,60 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         id: 0,
         progress: "Ready".into(),
         result: None,
+        preview: None,
+        revision: 0,
     }));
+    // Metadata enrichment never occupies the import/query worker. One active
+    // job plus one queued job bounds filesystem concurrency and retained data.
+    type MetadataJob = (u64, Value, PathBuf, Vec<(PathBuf, (i64, i64))>);
+    let (metadata_send, metadata_receive) = mpsc::sync_channel::<MetadataJob>(1);
+    let metadata_state = Arc::clone(&state);
+    thread::Builder::new()
+        .name("zhandu-vis-metadata".into())
+        .spawn(move || {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(2)
+                .build()
+                .unwrap();
+            for (id, mut value, root, jobs) in metadata_receive {
+                for (chunk_index, chunk) in jobs.chunks(16).enumerate() {
+                    if metadata_state.lock().unwrap().id != id {
+                        break;
+                    }
+                    let times: Vec<_> = pool.install(|| {
+                        chunk
+                            .par_iter()
+                            .map(|(path, identity)| {
+                                if metadata_state.lock().unwrap().id != id {
+                                    None
+                                } else {
+                                    data::live_mtime(&root, path, *identity)
+                                }
+                            })
+                            .collect()
+                    });
+                    for (i, t) in times.into_iter().enumerate() {
+                        value["files"][chunk_index * 16 + i]["modified"] = json!(t);
+                    }
+                    let mut state = metadata_state.lock().unwrap();
+                    if state.id != id {
+                        break;
+                    }
+                    state.preview = Some(value.clone());
+                    state.revision += 1;
+                    state.progress = format!(
+                        "Reading live timestamps · {} / {}",
+                        ((chunk_index + 1) * 16).min(jobs.len()),
+                        jobs.len()
+                    );
+                }
+                let mut state = metadata_state.lock().unwrap();
+                if state.id == id {
+                    state.result = Some(json!({"data":value}));
+                    state.progress = "Ready".into();
+                }
+            }
+        })?;
     let (send, receive) = mpsc::sync_channel::<Job>(1);
     let shared = Arc::clone(&state);
     let path = database.clone();
@@ -179,11 +238,38 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 };
                 let result = (|| -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
                     let r = job.request;
+                    let cancelled = || shared.lock().unwrap().id != job.id;
+                    if cancelled() {
+                        return Err("Request superseded".into());
+                    }
+                    let publish = |value: Value| {
+                        let mut state = shared.lock().unwrap();
+                        if state.id == job.id {
+                            state.preview = Some(value);
+                            state.revision += 1;
+                        }
+                    };
                     if r.refresh || store.as_ref().is_none_or(|s| s.snapshot.id != r.snapshot) {
                         store = None;
-                        store = Some(data::Store::import(&path, r.snapshot, &update)?);
+                        store = Some(data::Store::import_progress(
+                            &path,
+                            r.snapshot,
+                            &update,
+                            &r.metric,
+                            &r.kind,
+                            &r.owner,
+                            &|value| {
+                                if r.node == 0 {
+                                    publish(value)
+                                }
+                            },
+                            &cancelled,
+                        )?);
                     }
                     let s = store.as_mut().unwrap();
+                    if cancelled() {
+                        return Err("Request superseded".into());
+                    }
                     s.filter(&r.kind, &r.owner, &update)?;
                     update(
                         if r.metadata {
@@ -193,10 +279,29 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         }
                         .into(),
                     );
-                    s.view(r.node, &r.metric, r.files, r.metadata)
+                    if cancelled() {
+                        return Err("Request superseded".into());
+                    }
+                    let value = s.view(r.node, &r.metric, r.files || r.top)?;
+                    let value = if r.top {
+                        s.top_view(value, r.node, &r.metric)?
+                    } else {
+                        value
+                    };
+                    if r.metadata {
+                        publish(value.clone());
+                        let jobs = s.metadata_jobs(&value)?;
+                        metadata_send
+                            .try_send((job.id, value, s.snapshot.root_path.clone(), jobs))
+                            .map_err(
+                                |_| "Timestamp worker busy; choose another lens or retry shortly",
+                            )?;
+                        return Ok(Value::Null);
+                    }
+                    Ok(value)
                 })();
                 let mut s = shared.lock().unwrap();
-                if s.id == job.id {
+                if s.id == job.id && !matches!(&result,Ok(v) if v.is_null()) {
                     s.result = Some(match result {
                         Ok(v) => json!({"data":v}),
                         Err(e) => json!({"error":e.to_string()}),
@@ -293,7 +398,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     200,
                     "application/json",
                     serde_json::to_vec(
-                        &json!({"id":s.id,"progress":s.progress,"result":s.result}),
+                        &json!({"id":s.id,"progress":s.progress,"result":s.result,"preview":s.preview,"revision":s.revision}),
                     )?,
                 )
             }
@@ -321,6 +426,8 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                 s.id = next;
                                 s.progress = "Queued".into();
                                 s.result = None;
+                                s.preview = None;
+                                s.revision = 0;
                                 (
                                     202,
                                     "application/json",
@@ -349,6 +456,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         };
         respond(request, status, mime, body);
     }
+    state.lock().unwrap().id = u64::MAX;
     drop(send);
     let _ = worker.join();
     Ok(())

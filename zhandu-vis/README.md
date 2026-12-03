@@ -110,10 +110,24 @@ Open the printed `http://127.0.0.1:6174/#TOKEN` URL on your computer. No `--host
 
 ## Explore
 
-1. Choose a saved scan, size measure, and optional user/group ID or SID. Owner suggestions show the top 200 by allocated bytes; any other ID can be entered manually.
+1. Choose a saved scan, size measure, and optional user/group ID or SID. The default scope is **Largest 512 files**; choose **All entries (grouped)** for full directory totals. Owner suggestions show the top 200 by allocated bytes; any other ID can be entered manually.
 2. Choose a lens. All lenses use the same directory and filter.
-3. Click directories in a chart or the exact-size table. Use breadcrumbs to return to an ancestor.
+3. Once indexing finishes, click directories in a chart or the exact-size table. Use breadcrumbs to return to an ancestor.
 4. **Refresh saved scan** imports the latest saved data and returns to the root. zhandu's in-progress in-memory scan is not exposed by its database; this viewer does not pretend to show live scanning progress.
+
+### Progressive previews
+
+The page displays the largest 512 regular files **found so far** after the first 4,096-entry batch, then updates roughly every 500 ms while a background worker imports the remaining cache. This is a preview of a saved scan, not a live filesystem scan. Startup latency still depends on cache/storage speed and path depth.
+
+- **Preview** shows the processed entry count. Coverage is explicitly a share of processed bytes until the source pass completes; early rankings can change.
+- **Largest 512 files** ranks by the selected allocated/apparent measure and owner filter. All eight lenses use this selection. Directory areas contain only selected file bytes; unselected files, symlinks, and directory overhead are excluded. Zero-byte entries are omitted.
+- Hierarchy previews retain up to three ancestor directory levels for each selected file. Deeper paths are folded into leaf labels. The top-file hierarchy has at most 2,049 nodes; Voronoi and Sankey still group it to their smaller drawing budgets.
+- **Pause visual updates** freezes the display while background work continues. **Resume** displays the newest available result. Lens controls work during import; directory navigation becomes available after indexing.
+- After import and indexing, rankings cover the entire selected scope. Navigating into a directory recomputes its largest 512 files. **All entries (grouped)** restores full cached directory totals and the original bounded hierarchy; during a new import it also shows a clearly labeled top-file preview first.
+- Scatter initially shows cached sizes without timestamps. A separate metadata coordinator with two filesystem workers publishes timestamps in batches. It cannot block ordinary view queries. Superseded timestamp work is skipped between filesystem calls; an already-blocked filesystem call cannot be forcibly cancelled. One waiting metadata job is allowed; a full queue produces a retry message.
+- Replacing a request cancels an obsolete import between batches. Private indexing/aggregation already in progress may still finish before the next request runs. Tabs still share one current result; this is not multi-session isolation.
+
+The hierarchy table lists selected directory/file totals; scatter and Hilbert list the selected files individually. Progress is provisional until validation/indexing completes; any import failure remains visible as an error.
 
 | Lens | Meaning and limits |
 |---|---|
@@ -126,7 +140,7 @@ Open the printed `http://127.0.0.1:6174/#TOKEN` URL on your computer. No `--host
 | Age–size scatter | Up to 512 largest regular files within the selected subtree. Saved sizes versus **live** modification times; two separate metadata workers. Unreadable, missing, or replaced files have no point. Modification age does not establish that a file is unused. |
 | Hilbert map | 4,096 equal-byte tiles allocated among up to 512 large files plus Other, ordered by filename. Quantized area; not physical disk-block locations. |
 
-The table provides exact cached sizes even where layout areas are approximate. Colors identify entries, not owners or age. IDs and their colors are stable within the imported snapshot, not necessarily across new scans. Snapshot errors are prominently labeled; a viewer cannot recover bytes absent from the scan.
+The table provides exact cached sizes for the selected scope even where layout areas are approximate. Colors identify entries, not owners or age. IDs and their colors are stable within the imported snapshot, not necessarily across new scans. Snapshot errors are prominently labeled; a viewer cannot recover bytes absent from the scan.
 
 ## Keeping zhandu fast
 
@@ -136,15 +150,15 @@ The viewer opens the source SQLite database **read-only**, copies 4,096 entries 
 
 All indexing, owner filtering, aggregation, sorting, and visualization queries use the private copy. It is removed after an orderly Ctrl-C shutdown. Temporary files can remain after a forced termination. The viewer does not create indexes, change journal mode, or migrate the source cache.
 
-One background data worker handles imports and queries; the request queue holds at most one waiting job. The HTTP loop remains responsive. Only the scatter lens requests live filesystem metadata, for at most 512 selected files on two workers. It does not perform a second filesystem walk. Paths replaced with symlinks are skipped; metadata is best-effort and can change during access. Unix inode/device identity is checked; Windows timestamps lack that identity check.
+One background data worker handles imports and queries; the request queue holds at most one waiting job. The HTTP loop remains responsive. Only the scatter lens requests live filesystem metadata, for at most 512 selected files on two workers managed independently of the data worker. It does not perform a second filesystem walk. Paths replaced with symlinks are skipped; metadata is best-effort and can change during access. Unix inode/device identity is checked; Windows timestamps lack that identity check.
 
 There is **no added work in zhandu's scanning path**. As separate processes, both programs still share CPU, RAM, and disk bandwidth. For strict performance measurements, run the viewer after zhandu finishes. Network filesystems may make live timestamp reads slow even with two workers.
 
 ## Millions of entries
 
 - Imports stream into a disk-backed SQLite index with an 8 MiB page-cache target; they do not construct an in-memory full file tree.
-- Browser hierarchy responses contain at most 300 selected child entries plus synthetic Other nodes (under 603 nodes), with three levels and at most 24 children expanded per directory.
-- Omitted bytes remain in Other totals. Very small files need not receive individual marks.
+- In **All entries (grouped)** mode, browser hierarchy responses contain at most 300 selected child entries plus synthetic Other nodes (under 603 nodes), with three levels and at most 24 children expanded per directory.
+- In **All entries (grouped)** mode, omitted bytes remain in Other totals. Very small files need not receive individual marks.
 - Parent/size indexes make navigation bounded. Changing owner requires a full private re-aggregation; progress is shown, and ranking indexes are rebuilt in bulk.
 - Import time and temporary disk space scale with entry count. The display budget does not eliminate the need to read the source entries once.
 - File lenses rank within the whole selected subtree on the server, then send at most 512 records. Missing timestamps are explicitly reported.
@@ -160,6 +174,8 @@ cargo build --locked --release --manifest-path zhandu-vis/Cargo.toml
 npm ci --prefix zhandu-vis/web
 npm test --prefix zhandu-vis/web
 node zhandu-vis/web/browser-test.mjs
+node zhandu-vis/web/progressive-test.mjs
+python3 zhandu-vis/scripts/test_progressive.py zhandu-vis/target/release/zhandu-vis
 python3 zhandu-vis/scripts/test_network.py zhandu-vis/target/release/zhandu-vis
 python3 zhandu-vis/scripts/benchmark.py zhandu-vis/target/release/zhandu-vis --files 1000000
 ```

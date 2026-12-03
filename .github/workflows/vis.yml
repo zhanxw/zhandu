@@ -68,12 +68,15 @@ jobs:
           cd zhandu-vis/web
           npx playwright install --with-deps chromium
           node browser-test.mjs
+          node progressive-test.mjs
           VIS_HOST=0.0.0.0 node browser-test.mjs
           cd ..
           python3 scripts/test_network.py target/release/zhandu-vis
       - name: Million-file bounded-data smoke test
         if: matrix.target == 'x86_64-unknown-linux-gnu'
-        run: python3 zhandu-vis/scripts/benchmark.py zhandu-vis/target/release/zhandu-vis --files 1000000
+        run: |
+          python3 zhandu-vis/scripts/benchmark.py zhandu-vis/target/release/zhandu-vis --files 1000000
+          python3 zhandu-vis/scripts/test_progressive.py zhandu-vis/target/release/zhandu-vis
       - name: Package native binary
         env:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/zhandu-vis-v') && github.ref_name || '' }}

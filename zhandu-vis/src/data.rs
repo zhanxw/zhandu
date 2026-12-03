@@ -1,10 +1,9 @@
-use rayon::prelude::*;
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Serialize;
 use std::{
     ffi::OsString,
     path::{Component, Path, PathBuf},
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -67,7 +66,7 @@ pub struct Snapshot {
     pub started: i64,
     pub errors: i64,
     #[serde(skip)]
-    root_path: PathBuf,
+    pub root_path: PathBuf,
 }
 fn snapshot(c: &Connection, id: i64) -> Result<Snapshot> {
     let (key, saved, started, errors): (Vec<u8>, i64, i64, i64) = c.query_row(
@@ -111,7 +110,23 @@ pub struct Store {
     groups: Vec<serde_json::Value>,
 }
 impl Store {
+    #[cfg(test)]
     pub fn import(path: &Path, id: i64, progress: &dyn Fn(String)) -> Result<Self> {
+        Self::import_progress(path, id, progress, "allocated", "all", "", &|_| {}, &|| {
+            false
+        })
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_progress(
+        path: &Path,
+        id: i64,
+        progress: &dyn Fn(String),
+        metric: &str,
+        kind: &str,
+        owner: &str,
+        publish: &dyn Fn(serde_json::Value),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Self> {
         let mut src = source(path)?;
         let snap = snapshot(&src, id)?;
         let file = tempfile::NamedTempFile::new()?;
@@ -119,7 +134,12 @@ impl Store {
         db.execute_batch("PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA cache_size=-8192; PRAGMA temp_store=FILE;
         CREATE TABLE nodes(id INTEGER PRIMARY KEY,parent INTEGER,name BLOB NOT NULL,uid TEXT,gid TEXT,is_dir INTEGER,symlink INTEGER,dev INTEGER,ino INTEGER,a INTEGER,p INTEGER,ta INTEGER,tp INTEGER,cnt INTEGER);")?;
         let mut last = -1;
+        let mut preview = crate::preview::Preview::new();
+        let mut published = None;
         loop {
+            if cancelled() {
+                return Err("Request superseded".into());
+            }
             // Never hold a source transaction during aggregation, layout, or metadata reads.
             let read = src.transaction()?;
             let current = snapshot(&read, id)?;
@@ -169,6 +189,18 @@ impl Store {
                     a,
                     p
                 ])?;
+                let matched = match kind {
+                    "uid" => r.get::<_, String>(3)? == owner,
+                    "gid" => r.get::<_, String>(4)? == owner,
+                    _ => true,
+                };
+                if matched {
+                    preview.observe(
+                        n,
+                        if metric == "apparent" { p } else { a },
+                        !r.get::<_, bool>(5)? && !r.get::<_, bool>(6)?,
+                    );
+                }
                 last = n;
             }
             drop(insert);
@@ -177,6 +209,20 @@ impl Store {
             drop(s);
             read.commit()?;
             progress(format!("Importing snapshot · {} entries", last + 1));
+            if published.is_none_or(|t: Instant| t.elapsed() >= Duration::from_millis(500))
+                || last == before
+            {
+                publish(preview.value(
+                    &db,
+                    &snap,
+                    metric,
+                    kind,
+                    owner,
+                    last + 1,
+                    last == before,
+                )?);
+                published = Some(Instant::now());
+            }
             if last == before {
                 break;
             }
@@ -202,7 +248,7 @@ impl Store {
             users: vec![],
             groups: vec![],
         };
-        store.filter("all", "", progress)?;
+        store.filter(kind, owner, progress)?;
 
         store.users = store.owners("uid")?;
         store.groups = store.owners("gid")?;
@@ -290,13 +336,7 @@ impl Store {
         }
         Ok(path)
     }
-    pub fn view(
-        &self,
-        id: i64,
-        metric: &str,
-        files: bool,
-        metadata: bool,
-    ) -> Result<serde_json::Value> {
+    pub fn view(&self, id: i64, metric: &str, files: bool) -> Result<serde_json::Value> {
         let metric = if metric == "apparent" { "tp" } else { "ta" };
         let mut budget = MAX_ITEMS;
         let tree = self.branch(id, metric, 0, &mut budget)?;
@@ -330,33 +370,40 @@ impl Store {
             for entry in &mut large {
                 entry.path = Some(self.path(entry.id)?.to_string_lossy().into_owned());
             }
-            if metadata {
-                let jobs: Vec<_> = large
-                    .iter()
-                    .map(|e| {
-                        let identity = self.db.query_row(
-                            "SELECT dev,ino FROM nodes WHERE id=?",
-                            [e.id],
-                            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-                        )?;
-                        Ok((self.path(e.id)?, identity))
-                    })
-                    .collect::<Result<_>>()?;
-                let root = &self.snapshot.root_path;
-                let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
-                let times: Vec<_> = pool.install(|| {
-                    jobs.par_iter()
-                        .map(|(path, identity)| live_mtime(root, path, *identity))
-                        .collect()
-                });
-                for (e, t) in large.iter_mut().zip(times) {
-                    e.modified = t;
-                }
-            }
         }
         Ok(
             serde_json::json!({"snapshot":self.snapshot,"tree":tree,"breadcrumbs":crumbs,"users":self.users,"groups":self.groups,"files":large,"max_items":MAX_ITEMS,"file_limit":512,"filter":{"kind":self.filter.0,"owner":self.filter.1}}),
         )
+    }
+    pub fn metadata_jobs(&self, value: &serde_json::Value) -> Result<Vec<(PathBuf, (i64, i64))>> {
+        value["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                let id = e["id"].as_i64().unwrap();
+                let identity =
+                    self.db
+                        .query_row("SELECT dev,ino FROM nodes WHERE id=?", [id], |r| {
+                            Ok((r.get(0)?, r.get(1)?))
+                        })?;
+                Ok((self.path(id)?, identity))
+            })
+            .collect()
+    }
+    pub fn top_view(
+        &self,
+        mut value: serde_json::Value,
+        id: i64,
+        metric: &str,
+    ) -> Result<serde_json::Value> {
+        let files: Vec<Entry> = serde_json::from_value(value["files"].clone())?;
+        let tree = crate::preview::selected_tree(&self.db, id, &files)?;
+        value["scope_bytes"] = value["tree"][metric].clone();
+        value["tree"] = serde_json::to_value(tree)?;
+        value["top"] = true.into();
+        value["selection_complete"] = true.into();
+        Ok(value)
     }
     fn branch(&self, id: i64, metric: &str, depth: usize, budget: &mut usize) -> Result<Entry> {
         let mut root = self.entry(id)?;
@@ -402,6 +449,18 @@ impl Store {
         Ok(root)
     }
 }
+pub fn display_name(bytes: Vec<u8>) -> String {
+    decode(bytes)
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "[invalid filename]".into())
+}
+pub fn read_entry(db: &Connection, id: i64) -> rusqlite::Result<Entry> {
+    db.query_row(
+        "SELECT id,name,is_dir,ta,tp,cnt FROM nodes WHERE id=?",
+        [id],
+        entry_row,
+    )
+}
 fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
     let bytes: Vec<u8> = r.get(1)?;
     let name = decode(bytes)
@@ -419,7 +478,7 @@ fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
         path: None,
     })
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, serde::Deserialize)]
 pub struct Entry {
     pub id: i64,
     pub name: String,
@@ -432,7 +491,7 @@ pub struct Entry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
 }
-fn live_mtime(root: &Path, path: &Path, identity: (i64, i64)) -> Option<u64> {
+pub fn live_mtime(root: &Path, path: &Path, identity: (i64, i64)) -> Option<u64> {
     // Do not follow paths replaced with symlinks since the scan. Results remain live, best-effort metadata.
     let rel = path.strip_prefix(root).ok()?;
     let mut check = root.to_path_buf();
@@ -529,7 +588,7 @@ mod tests {
         let mut store = Store::import(&path, 1, &|_| {}).unwrap();
         assert_eq!(store.entry(0).unwrap().allocated, 125);
         assert_eq!(store.entry(1).unwrap().allocated, 110);
-        let view = store.view(0, "allocated", true, false).unwrap();
+        let view = store.view(0, "allocated", true).unwrap();
         assert_eq!(view["files"].as_array().unwrap().len(), 2);
         store.filter("uid", "2", &|_| {}).unwrap();
         assert_eq!(store.entry(0).unwrap().allocated, 100);
@@ -539,6 +598,51 @@ mod tests {
         store.filter("uid", "missing", &|_| {}).unwrap();
         assert_eq!(store.entry(0).unwrap().allocated, 0);
         assert_eq!(std::fs::read(path).unwrap(), before);
+    }
+    #[test]
+    fn progressive_selection_filters_and_preserves_ancestors() {
+        let (_temp, path) = fixture();
+        let previews = std::cell::RefCell::new(Vec::new());
+        let store = Store::import_progress(
+            &path,
+            1,
+            &|_| {},
+            "apparent",
+            "uid",
+            "2",
+            &|v| previews.borrow_mut().push(v),
+            &|| false,
+        )
+        .unwrap();
+        let previews = previews.borrow();
+        let last = previews.last().unwrap();
+        assert_eq!(last["selection_complete"], true);
+        assert_eq!(last["scope_bytes"], 200);
+        assert_eq!(last["files"].as_array().unwrap().len(), 1);
+        assert_eq!(last["tree"]["children"][0]["name"], "sub");
+        assert_eq!(last["tree"]["children"][0]["apparent"], 200);
+        let value = store
+            .top_view(store.view(0, "apparent", true).unwrap(), 0, "apparent")
+            .unwrap();
+        assert_eq!(value["tree"]["apparent"], 200);
+        assert_eq!(value["scope_bytes"], 200);
+    }
+    #[test]
+    fn cancelled_import_does_not_publish() {
+        let (_temp, path) = fixture();
+        assert!(
+            Store::import_progress(
+                &path,
+                1,
+                &|_| {},
+                "allocated",
+                "all",
+                "",
+                &|_| panic!("cancelled import published"),
+                &|| true
+            )
+            .is_err()
+        );
     }
     #[test]
     fn reject_traversal_and_unknown_schema() {
@@ -611,7 +715,7 @@ mod tests {
             .unwrap();
         }
         let store = Store::import(&path, 1, &|_| {}).unwrap();
-        let view = store.view(0, "allocated", false, false).unwrap();
+        let view = store.view(0, "allocated", false).unwrap();
         let children = view["tree"]["children"].as_array().unwrap();
         assert!(children.len() <= 25);
         assert_eq!(
