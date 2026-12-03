@@ -1,0 +1,55 @@
+name: zhandu-vis
+on:
+  push:
+    paths: ['zhandu-vis/**', '.github/workflows/vis.yml']
+  pull_request:
+    paths: ['zhandu-vis/**', '.github/workflows/vis.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  companion:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --manifest-path zhandu-vis/Cargo.toml --check
+      - run: cargo clippy --locked --manifest-path zhandu-vis/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --locked --manifest-path zhandu-vis/Cargo.toml
+      - run: cargo build --locked --release --manifest-path zhandu-vis/Cargo.toml
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: '22'
+      - name: Frontend and browser tests
+        if: runner.os == 'Linux'
+        run: |
+          npm ci --ignore-scripts --prefix zhandu-vis/web
+          npm run build --prefix zhandu-vis/web
+          git diff --exit-code -- zhandu-vis/web/vendor.js
+          npm test --prefix zhandu-vis/web
+          cd zhandu-vis/web
+          npx playwright install --with-deps chromium
+          node browser-test.mjs
+      - name: Million-file bounded-data smoke test
+        if: runner.os == 'Linux'
+        run: python3 zhandu-vis/scripts/benchmark.py zhandu-vis/target/release/zhandu-vis --files 1000000
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: zhandu-vis-${{ runner.os }}
+          path: |
+            zhandu-vis/target/release/zhandu-vis
+            zhandu-vis/target/release/zhandu-vis.exe
+            zhandu-vis/LICENSE
+            zhandu-vis/THIRD_PARTY_NOTICES.md
+            zhandu-vis/README.md
+          if-no-files-found: error

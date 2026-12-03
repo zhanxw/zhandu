@@ -1,14 +1,16 @@
 # zhandu
 
-A fast disk usage explorer written in Rust for **Windows, Linux, and macOS**. Scan recursively, browse with arrow keys, and compare usage by owning group or user.
+A fast disk usage explorer written in Rust for **Windows, Linux, and macOS**. Scan recursively, browse with arrow keys, and compare usage by owning group or user. The optional [zhandu-vis browser companion](#optional-browser-companion-zhandu-vis) adds eight interactive views of saved scans without changing the scanner.
 
 [Download the latest release](https://github.com/zhanxw/zhandu/releases/latest) · [Build status](https://github.com/zhanxw/zhandu/actions/workflows/ci.yml)
 
 ## Demo
 
-[![13-second terminal demo: group filtering, navigation, and display toggles](https://raw.githubusercontent.com/zhanxw/zhandu/v0.6.0/docs/demo/zhandu-demo.gif)](https://github.com/zhanxw/zhandu/blob/v0.6.0/docs/demo/zhandu-demo.mp4)
+[![14-second introduction: terminal scanning and all eight zhandu-vis lenses](https://raw.githubusercontent.com/zhanxw/zhandu/main/docs/demo/zhandu-intro.gif)](https://github.com/zhanxw/zhandu/blob/main/docs/demo/zhandu-intro.mp4)
 
-[Watch or download the 13-second video](https://github.com/zhanxw/zhandu/raw/refs/tags/v0.6.0/docs/demo/zhandu-demo.mp4). Recorded with sample sparse files in apparent-size mode.
+[Watch or download the 14-second introduction](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-intro.mp4): terminal browsing → eight browser lenses → user filtering → directory navigation. Recorded with synthetic sample data; browser file sizes are illustrative.
+
+[Terminal-only walkthrough (13 seconds)](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-demo.mp4) · [Viewer guide](zhandu-vis/README.md) · [Million-file validation](zhandu-vis/BENCHMARK.md)
 
 ## Run
 
@@ -286,3 +288,26 @@ The list headers show matching/eligible counts. Empty searches explain how to cl
 Percentages use the current directory’s filtered total in the browser and the All users/groups total in the owner panel. Search and hiding files do not change the denominator. Percentages follow allocated/apparent mode; incomplete or scanning totals show `…`.
 
 If a runner change prevents a tagged release from building, dispatch the build workflow from `main` with `release_tag` set to the existing version tag. This rebuilds the tagged source using the current workflow without moving the tag. Published releases are never overwritten.
+
+## Optional browser companion: zhandu-vis
+
+[zhandu-vis](zhandu-vis/README.md) is an independent executable in this repository. It opens your saved scans in a local browser dashboard with **cushioned treemap, sunburst, icicle, circle packing, Voronoi treemap, Sankey, age–size scatter, and Hilbert map** lenses.
+
+**Availability:** build the companion from source for now. The existing installers and v0.7.0 release install **zhandu only**; zhandu-vis has not been published to crates.io or included in a tagged binary release.
+
+```sh
+git clone https://github.com/zhanxw/zhandu.git
+cd zhandu
+cargo install --locked --path zhandu-vis
+zhandu-vis
+```
+
+If you already have a checkout, update it with `git pull --ff-only` and repeat the `cargo install` command to upgrade. Rust 1.89+ is required; Node.js is not needed to build or run the companion.
+
+Finish a scan in zhandu first. The viewer discovers the default database and offers saved roots, allocated/apparent size, and user/group ID or SID filters. Click directories to explore and use breadcrumbs to go back. Use `zhandu-vis --database PATH` for a custom cache, or `--no-open` to print the local URL without opening a browser.
+
+The source cache is read-only. All indexing and filtering run in a private temporary database. Small entries are grouped as **Other**, preserving their bytes in totals; only a bounded number of shapes reach the browser. The scatter lens reads live timestamps for at most 512 large files on two viewer-owned workers. No code or dependencies are added to zhandu's scanning path, although simultaneously running processes still share machine resources.
+
+Local synthetic tests with **one million files** imported in **4.1–4.9 seconds**, with approximately **74–76 MiB sampled peak viewer RSS**. These are macOS ARM64 measurements, not cross-platform guarantees; see the [methodology and limits](zhandu-vis/BENCHMARK.md).
+
+See the [viewer guide](zhandu-vis/README.md) for lens meanings, cache compatibility, controls, performance limits, and build/test instructions. [Companion CI](https://github.com/zhanxw/zhandu/actions/workflows/vis.yml) covers Linux, macOS, and Windows separately from the terminal program.

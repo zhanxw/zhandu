@@ -1,0 +1,103 @@
+# zhandu-vis
+
+A separate, read-only browser companion for zhandu. Eight lenses explore saved disk-usage scans with directory navigation, user/group filters, and allocated/apparent sizes. No changes to zhandu's scanner, cache schema, executable, or dependencies are required.
+
+[![Terminal and eight-lens browser introduction](../docs/demo/zhandu-intro.gif)](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-intro.mp4)
+
+[Watch the 14-second introduction](https://github.com/zhanxw/zhandu/raw/refs/heads/main/docs/demo/zhandu-intro.mp4). Synthetic sample data; file sizes are illustrative.
+
+**Source preview:** not yet published to crates.io or included in the existing zhandu binary installer. Build from this repository using the commands below.
+
+## Install and run
+
+Clone the repository if needed, then enter its root:
+
+```sh
+git clone https://github.com/zhanxw/zhandu.git
+cd zhandu
+```
+
+Install the separate executable:
+
+```sh
+cargo install --locked --path zhandu-vis
+zhandu-vis
+```
+
+To upgrade an existing checkout, run `git pull --ff-only`, then repeat the install command.
+
+The browser opens automatically. The platform's default zhandu cache is discovered automatically:
+
+- macOS: `~/Library/Caches/zhandu/scans.sqlite3`
+- Linux: `$XDG_CACHE_HOME/zhandu/scans.sqlite3`, or `~/.cache/zhandu/scans.sqlite3`
+- Windows: `%LOCALAPPDATA%\zhandu\scans.sqlite3`
+
+```sh
+zhandu-vis --database /path/to/scans.sqlite3
+zhandu-vis --no-open --port 6174
+```
+
+Finish a scan in zhandu first if the cache does not exist. The viewer supports current **schema version 3**, on the OS that produced the cache. Unsupported versions are rejected without migrations. An available loopback port is chosen by default. The complete printed URL contains a per-launch access token; browser reloads retain it for the current tab, and use that URL when opening another tab. No frontend CDN, Node.js installation, or network access is needed at runtime or for a normal Cargo build.
+
+## Explore
+
+1. Choose a saved scan, size measure, and optional user/group ID or SID. Owner suggestions show the top 200 by allocated bytes; any other ID can be entered manually.
+2. Choose a lens. All lenses use the same directory and filter.
+3. Click directories in a chart or the exact-size table. Use breadcrumbs to return to an ancestor.
+4. **Refresh saved scan** imports the latest saved data and returns to the root. zhandu's in-progress in-memory scan is not exposed by its database; this viewer does not pretend to show live scanning progress.
+
+| Lens | Meaning and limits |
+|---|---|
+| Cushioned treemap | Rectangular area represents size; shaded cells distinguish regions. |
+| Sunburst | Concentric rings show directory depth. |
+| Icicle | Nested directories appear in horizontal levels. |
+| Circle packing | Nested circle areas represent size. |
+| Voronoi treemap | Weighted polygon areas approximate size; up to 40 leaves, with small regions grouped. Runs in a browser worker with an 8-second timeout. |
+| Sankey | Directory-to-child flows, respecting the selected owner. Up to 40 terminal flows; tiny entries are grouped. This is a hierarchy flow, not a filesystem event history. |
+| Age–size scatter | Up to 512 largest regular files within the selected subtree. Saved sizes versus **live** modification times; two separate metadata workers. Unreadable, missing, or replaced files have no point. Modification age does not establish that a file is unused. |
+| Hilbert map | 4,096 equal-byte tiles allocated among up to 512 large files plus Other, ordered by filename. Quantized area; not physical disk-block locations. |
+
+The table provides exact cached sizes even where layout areas are approximate. Colors identify entries, not owners or age. IDs and their colors are stable within the imported snapshot, not necessarily across new scans. Snapshot errors are prominently labeled; a viewer cannot recover bytes absent from the scan.
+
+## Keeping zhandu fast
+
+This is an **independent Cargo package** with its own lockfile and build output. Installing or running zhandu does not build, start, or load the viewer. The main project's Rust files and Cargo manifests are unchanged.
+
+The viewer opens the source SQLite database **read-only**, copies 4,096 entries at a time into a private temporary database, and closes the source after import. Each source read transaction is limited to one batch; imports yield between batches and verify snapshot generation to avoid mixing scans. If zhandu replaces a snapshot during import, refresh to retry.
+
+All indexing, owner filtering, aggregation, sorting, and visualization queries use the private copy. It is removed after an orderly Ctrl-C shutdown. Temporary files can remain after a forced termination. The viewer does not create indexes, change journal mode, or migrate the source cache.
+
+One background data worker handles imports and queries; the request queue holds at most one waiting job. The HTTP loop remains responsive. Only the scatter lens requests live filesystem metadata, for at most 512 selected files on two workers. It does not perform a second filesystem walk. Paths replaced with symlinks are skipped; metadata is best-effort and can change during access. Unix inode/device identity is checked; Windows timestamps lack that identity check.
+
+There is **no added work in zhandu's scanning path**. As separate processes, both programs still share CPU, RAM, and disk bandwidth. For strict performance measurements, run the viewer after zhandu finishes. Network filesystems may make live timestamp reads slow even with two workers.
+
+## Millions of entries
+
+- Imports stream into a disk-backed SQLite index with an 8 MiB page-cache target; they do not construct an in-memory full file tree.
+- Browser hierarchy responses contain at most 300 selected child entries plus synthetic Other nodes (under 603 nodes), with three levels and at most 24 children expanded per directory.
+- Omitted bytes remain in Other totals. Very small files need not receive individual marks.
+- Parent/size indexes make navigation bounded. Changing owner requires a full private re-aggregation; progress is shown, and ranking indexes are rebuilt in bulk.
+- Import time and temporary disk space scale with entry count. The display budget does not eliminate the need to read the source entries once.
+- File lenses rank within the whole selected subtree on the server, then send at most 512 records. Missing timestamps are explicitly reported.
+
+See [BENCHMARK.md](BENCHMARK.md) for measurements and limitations.
+
+## Development and verification
+
+```sh
+cargo test --locked --manifest-path zhandu-vis/Cargo.toml
+cargo clippy --locked --manifest-path zhandu-vis/Cargo.toml --all-targets -- -D warnings
+cargo build --locked --release --manifest-path zhandu-vis/Cargo.toml
+npm ci --prefix zhandu-vis/web
+npm test --prefix zhandu-vis/web
+node zhandu-vis/web/browser-test.mjs
+python3 zhandu-vis/scripts/benchmark.py zhandu-vis/target/release/zhandu-vis --files 1000000
+```
+
+The browser test needs Playwright Chromium (`cd zhandu-vis/web && npx playwright install chromium`); `VIS_BROWSER` can select an existing browser executable. `VIS_BINARY` overrides the viewer executable; `VIS_SCREENSHOTS` saves screenshots. Synthetic tests never scan your home directory.
+
+The frontend bundle is checked in. To change visualization dependencies, update the pinned package manifest/lockfile, run `npm run build --prefix zhandu-vis/web`, and refresh `THIRD_PARTY_NOTICES.md`. D3 provides hierarchy and Sankey layouts; d3-voronoi-treemap provides weighted polygon layout. No Getael source code was copied.
+
+## Demo production
+
+The introduction combines the existing terminal recording with a real browser walkthrough of all eight lenses, an owner filter, and directory navigation. See [recording and composition instructions](../docs/demo/README.md). It uses only synthetic data, without revealing personal filesystem contents.
