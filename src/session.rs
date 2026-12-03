@@ -20,6 +20,7 @@ type Startup = (Option<(Tree, i64)>, Option<String>);
 pub(crate) type Completed = (io::Result<Tree>, Option<String>, Vec<PathBuf>);
 pub(crate) struct ScanSession {
     pub startup: Receiver<Startup>,
+    pub checkpoints: crate::checkpoint::Checkpointer,
     pub events: Receiver<LiveEvent>,
     pub completed: Receiver<Completed>,
 }
@@ -42,6 +43,8 @@ impl ScanSession {
         marks: Vec<Mark>,
         use_journal: bool,
     ) -> Self {
+        let checkpoints = crate::checkpoint::Checkpointer::default();
+        let checkpoint_cache = checkpoints.cache.clone();
         let (startup_tx, startup) = mpsc::channel();
         let (live_tx, events) = mpsc::sync_channel(32);
         let (done_tx, completed) = mpsc::channel();
@@ -50,6 +53,7 @@ impl ScanSession {
                 Ok(cache) => (cache, None),
                 Err(error) => (None, Some(format!("Cache unavailable: {error}"))),
             };
+            *checkpoint_cache.lock().unwrap() = cache.clone();
             let token = if use_journal {
                 cache
                     .as_ref()
@@ -113,6 +117,7 @@ impl ScanSession {
             let _ = done_tx.send((result, message, valid));
         });
         Self {
+            checkpoints,
             startup,
             events,
             completed,

@@ -39,7 +39,7 @@ restored = termios.tcgetattr(0) == original
 os.write(1, b'ZHANDU_TERMINAL_RESTORED=' + str(restored).encode() + b'\\n')
 sys.exit(code)
 """
-    proc = subprocess.Popen([sys.executable, "-c", wrapper, binary, "--numeric-ids", *([] if action == "layout" else ["--view", "directories"]), *(["--cache-db", str(cache_db)] if cache_db else ["--no-cache"]), str(path)], stdin=slave, stdout=slave, stderr=slave, env=env, preexec_fn=child_session)
+    proc = subprocess.Popen([sys.executable, "-c", wrapper, binary, "--numeric-ids", *([] if action == "layout" else ["--view", "directories"]), *(["--cache-db", str(cache_db)] if cache_db else ["--no-cache"]), *(["--threads", "1", "--no-journal"] if action.startswith("cache_cancel") else []), str(path)], stdin=slave, stdout=slave, stderr=slave, env=env, preexec_fn=child_session)
     captured = bytearray()
 
     def pump(timeout=0.05):
@@ -163,6 +163,12 @@ sys.exit(code)
             for _ in range(5):
                 pump()
             os.write(master, b"q")
+        elif action.startswith("cache_cancel"):
+            wait_for(b"CACHED")
+            if action == "cache_cancel_signal":
+                proc.send_signal(signal.SIGINT)
+            else:
+                os.write(master, b"q" if action == "cache_cancel_q" else b"\x03")
         elif action in ("cache_warm", "cache_refresh"):
             if action == "cache_refresh":
                 wait_for(b"CACHED")
@@ -230,3 +236,22 @@ with tempfile.TemporaryDirectory(prefix="zhandu-cache-pty-") as tmp:
         assert nodes[os.fsencode("changed")] == 16384
         assert os.fsencode("new") in nodes
     print("PASS: persistent cache updated across processes, removed entries pruned")
+
+    # Cached startup renders immediately; the bounded event queue and large new
+    # subtree keep refresh active while q/Ctrl-C/SIGINT exercise save-on-cancel.
+    heavy=cache_root / "heavy"
+    heavy.mkdir()
+    for i in range(50000):
+        (heavy / f"f{i:05}").touch()
+    for action in ("cache_cancel_q", "cache_cancel_ctrl_c", "cache_cancel_signal"):
+        session(cache_root, action, 130, database)
+        with sqlite3.connect(database) as conn:
+            assert conn.execute("SELECT count(*) FROM snapshots WHERE interrupted=0 AND error_count=0").fetchone()[0] == 1
+            latest=conn.execute("SELECT interrupted,journal FROM snapshots ORDER BY started DESC,id DESC LIMIT 1").fetchone()
+            assert latest == (1,None), latest
+            assert conn.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 2
+    session(cache_root,"cache_refresh",0,database)
+    with sqlite3.connect(database) as conn:
+        assert conn.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 1
+        assert conn.execute("SELECT interrupted FROM snapshots").fetchone()[0] == 0
+    print("PASS: cancelled partial snapshots preserve complete results and reconcile on restart")

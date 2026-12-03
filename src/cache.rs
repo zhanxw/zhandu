@@ -14,7 +14,7 @@ use std::{
 };
 
 const APP_ID: i64 = 0x5A445531;
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 
 #[derive(Clone, Debug)]
 pub struct CacheConfig {
@@ -46,6 +46,7 @@ pub(crate) struct Cache {
     identity: (u64, u64),
     key: Vec<u8>,
     started: i64,
+    write_lock: std::sync::Arc<std::sync::Mutex<()>>,
 }
 
 fn error(e: impl std::fmt::Display) -> io::Error {
@@ -160,6 +161,7 @@ impl Cache {
             identity,
             key,
             started,
+            write_lock: Default::default(),
         }))
     }
 
@@ -240,6 +242,9 @@ impl Cache {
         if version <= 2 {
             conn.execute_batch("BEGIN IMMEDIATE; ALTER TABLE snapshots ADD COLUMN journal TEXT; PRAGMA user_version=3; COMMIT;").map_err(error)?;
         }
+        if version <= 3 {
+            conn.execute_batch("BEGIN IMMEDIATE; ALTER TABLE snapshots ADD COLUMN interrupted INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=4; COMMIT;").map_err(error)?;
+        }
         conn.pragma_update(None, "foreign_keys", true)
             .map_err(error)?;
         Ok(conn)
@@ -250,7 +255,7 @@ impl Cache {
         Ok(self.load_snapshot(progress)?.map(|s| (s.tree, s.age)))
     }
     pub fn load_snapshot(&self, progress: &Progress) -> io::Result<Option<Snapshot>> {
-        // Do not create a database until there is a completed scan to save.
+        // Do not create a database on read before any snapshot has been saved.
         if !self.path.exists() {
             return Ok(None);
         }
@@ -258,7 +263,7 @@ impl Cache {
         let tx = conn.transaction().map_err(error)?;
         let info = tx
             .query_row(
-                "SELECT id,saved,elapsed,error_count,errors,journal,started FROM snapshots WHERE root_key=?1 ORDER BY started DESC,id DESC LIMIT 1",
+                "SELECT id,saved,elapsed,error_count,errors,journal,started,interrupted FROM snapshots WHERE root_key=?1 ORDER BY started DESC,id DESC LIMIT 1",
                 [&self.key],
                 |r| {
                     Ok((
@@ -269,12 +274,15 @@ impl Cache {
                         r.get::<_, String>(4)?,
                         r.get::<_, Option<String>>(5)?,
                         r.get::<_, i64>(6)?,
+                        r.get::<_, bool>(7)?,
                     ))
                 },
             )
             .optional()
             .map_err(error)?;
-        let Some((snapshot, saved, elapsed, error_count, errors, journal, started)) = info else {
+        let Some((snapshot, saved, elapsed, error_count, errors, journal, started, interrupted)) =
+            info
+        else {
             return Ok(None);
         };
         let mut tree = Tree {
@@ -320,6 +328,7 @@ impl Cache {
             };
             let node = Node {
                 scan: ScanState {
+                    own_pending: interrupted && row.get::<_, bool>(7).map_err(error)?,
                     own_errors: u64::try_from(row.get::<_, i64>(13).map_err(error)?)
                         .map_err(error)?,
                     ..ScanState::default()
@@ -373,6 +382,7 @@ impl Cache {
         journal: &crate::journal::Checkpoint,
         progress: &Progress,
     ) -> io::Result<()> {
+        let _guard = self.write_lock.lock().map_err(error)?;
         if progress.is_cancelled() {
             return Err(error("Refresh cancelled"));
         }
@@ -380,15 +390,22 @@ impl Cache {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(error)?;
-        tx.execute("UPDATE snapshots SET journal=?1,started=?2,saved=?3 WHERE id=?4 AND started=?5 AND root_key=?6 AND started<=?2",
+        let updated=tx.execute("UPDATE snapshots SET journal=?1,started=?2,saved=?3 WHERE id=?4 AND started=?5 AND root_key=?6 AND started<=?2",
             params![serde_json::to_string(journal).map_err(error)?,self.started,now(),snapshot.generation.0,snapshot.generation.1,self.key]).map_err(error)?;
+        if updated > 0 {
+            tx.execute(
+                "DELETE FROM snapshots WHERE root_key=?1 AND key!=?1 AND started<=?2",
+                params![self.key, self.started],
+            )
+            .map_err(error)?;
+        }
         if progress.is_cancelled() {
             return Err(error("Refresh cancelled"));
         }
         tx.commit().map_err(error)
     }
 
-    /// Save complete and partial snapshots separately; interruption replaces neither.
+    /// Save finished results. In-progress previews use save_partial instead.
     pub fn save(&self, tree: &Tree, progress: &Progress) -> io::Result<()> {
         self.save_snapshot(tree, progress, None)
     }
@@ -398,6 +415,52 @@ impl Cache {
         progress: &Progress,
         journal: Option<&crate::journal::Checkpoint>,
     ) -> io::Result<()> {
+        self.save_impl(tree, progress, journal, false)
+    }
+
+    /// A live preview is never authoritative, even if all directory events have
+    /// arrived. Retain only reachable nodes; cached replacements can leave orphans.
+    pub fn save_partial(&self, mut tree: Tree) -> io::Result<()> {
+        if tree.nodes.is_empty() {
+            return Err(error("No scan results to checkpoint"));
+        }
+        let mut nodes: Vec<_> = std::mem::take(&mut tree.nodes)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut stack = vec![(0, None)];
+        while let Some((old, parent)) = stack.pop() {
+            let mut node = nodes
+                .get_mut(old)
+                .and_then(Option::take)
+                .ok_or_else(|| error("Invalid live tree"))?;
+            let children = std::mem::take(&mut node.children);
+            let id = tree.nodes.len();
+            node.parent = parent;
+            node.scan.own_pending = node.is_dir;
+            tree.nodes.push(node);
+            if let Some(parent) = parent {
+                tree.nodes[parent].children.push(id);
+            }
+            for child in children.into_iter().rev() {
+                stack.push((child, Some(id)));
+            }
+        }
+        tree.aggregate();
+        tree.error_count = tree.nodes[0].scan.errors;
+        if tree.error_count == 0 {
+            tree.errors.clear();
+        }
+        self.save_impl(&tree, &Progress::default(), None, true)
+    }
+    fn save_impl(
+        &self,
+        tree: &Tree,
+        progress: &Progress,
+        journal: Option<&crate::journal::Checkpoint>,
+        interrupted: bool,
+    ) -> io::Result<()> {
+        let _guard = self.write_lock.lock().map_err(error)?;
         if tree.root != self.root
             || tree
                 .nodes
@@ -406,11 +469,13 @@ impl Cache {
         {
             return Err(error("Scan root changed; previous cache retained"));
         }
-        if progress.is_cancelled() || tree.nodes.iter().any(|n| n.scan.own_pending) {
+        if progress.is_cancelled()
+            || (!interrupted && tree.nodes.iter().any(|n| n.scan.own_pending))
+        {
             return Err(error("Interrupted refresh; previous cache retained"));
         }
         let mut key = self.key.clone();
-        if tree.error_count > 0 {
+        if interrupted || tree.error_count > 0 {
             key.extend_from_slice(b":partial");
         }
         let mut conn = self.open()?;
@@ -428,15 +493,27 @@ impl Cache {
         if previous.is_some_and(|started| started > self.started) {
             return Ok(());
         }
-        if tree.error_count == 0 {
+        // A delayed periodic save must not supersede this session's completed scan.
+        if interrupted
+            && tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM snapshots WHERE root_key=?1 AND started>=?2 AND interrupted=0)",
+                    params![self.key, self.started],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(error)?
+        {
+            return Ok(());
+        }
+        if !interrupted && tree.error_count == 0 {
             tx.execute("DELETE FROM snapshots WHERE root_key=?1", [&self.key])
                 .map_err(error)?;
         }
         tx.execute("DELETE FROM snapshots WHERE key=?1", [&key])
             .map_err(error)?;
         tx.execute(
-            "INSERT INTO snapshots (key,started,saved,elapsed,root_key,error_count,errors,journal) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![key, self.started, now(), tree.elapsed_seconds, self.key, tree.error_count as i64, serde_json::to_string(&tree.errors).map_err(error)?, journal.map(serde_json::to_string).transpose().map_err(error)?],
+            "INSERT INTO snapshots (key,started,saved,elapsed,root_key,error_count,errors,journal,interrupted) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![key, self.started, now(), tree.elapsed_seconds, self.key, tree.error_count as i64, serde_json::to_string(&tree.errors).map_err(error)?, journal.map(serde_json::to_string).transpose().map_err(error)?,interrupted],
         )
         .map_err(error)?;
         let snapshot = tx.last_insert_rowid();
@@ -652,7 +729,7 @@ mod tests {
         cache.save(&tree, &Progress::default()).unwrap();
         let conn = cache.open().unwrap();
         conn.execute_batch(
-            "ALTER TABLE snapshots DROP COLUMN journal;
+            "ALTER TABLE snapshots DROP COLUMN interrupted; ALTER TABLE snapshots DROP COLUMN journal;
             DROP INDEX snapshots_root;
             ALTER TABLE snapshots DROP COLUMN root_key;
             ALTER TABLE snapshots DROP COLUMN error_count;
@@ -683,7 +760,7 @@ mod tests {
         let tree = scan(options, std::sync::Arc::default()).unwrap();
         cache.save(&tree, &p).unwrap();
         let conn = cache.open().unwrap();
-        conn.execute_batch("ALTER TABLE snapshots DROP COLUMN journal; PRAGMA user_version=2;")
+        conn.execute_batch("ALTER TABLE snapshots DROP COLUMN interrupted; ALTER TABLE snapshots DROP COLUMN journal; PRAGMA user_version=2;")
             .unwrap();
         drop(conn);
         let snapshot = cache.load_snapshot(&p).unwrap().unwrap();
@@ -695,6 +772,94 @@ mod tests {
             .execute("UPDATE snapshots SET journal='invalid'", [])
             .unwrap();
         assert!(cache.load_snapshot(&p).unwrap().unwrap().journal.is_none());
+    }
+
+    #[test]
+    fn interrupted_checkpoints_preserve_complete_results_and_never_authorize_reuse() {
+        let (_dir, options, config) = fixture();
+        let p = Progress::default();
+        let initial = Cache::new(&options, &config).unwrap().unwrap();
+        let tree = scan(options.clone(), std::sync::Arc::default()).unwrap();
+        initial.save(&tree, &p).unwrap();
+        let refresh = Cache::new(&options, &config).unwrap().unwrap();
+        let mut partial = tree.clone();
+        partial.nodes[0].scan.own_pending = true;
+        refresh.save_partial(partial).unwrap();
+        let cached = refresh.load_snapshot(&p).unwrap().unwrap();
+        assert!(cached.tree.nodes[0].scan.uncertain());
+        assert_eq!(cached.tree.error_count, 0);
+        assert!(cached.journal.is_none());
+        assert_eq!(
+            refresh
+                .open()
+                .unwrap()
+                .query_row("SELECT count(*) FROM snapshots", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        refresh.save(&tree, &p).unwrap();
+        // A periodic write racing completion must not put stale data back.
+        refresh.save_partial(tree).unwrap();
+        assert!(
+            !refresh.load_snapshot(&p).unwrap().unwrap().tree.nodes[0]
+                .scan
+                .uncertain()
+        );
+        assert_eq!(
+            refresh
+                .open()
+                .unwrap()
+                .query_row("SELECT count(*) FROM snapshots", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+    #[test]
+    fn checkpoint_prunes_detached_cached_children_and_reindexes_parents() {
+        let (_dir, options, config) = fixture();
+        let cache = Cache::new(&options, &config).unwrap().unwrap();
+        let mut tree = scan(options, std::sync::Arc::default()).unwrap();
+        let id = tree.nodes[0]
+            .children
+            .iter()
+            .copied()
+            .find(|&id| tree.nodes[id].is_dir)
+            .unwrap();
+        tree.nodes[id].children.clear();
+        let removed = tree.nodes.len();
+        cache.save_partial(tree).unwrap();
+        let loaded = cache
+            .load_snapshot(&Progress::default())
+            .unwrap()
+            .unwrap()
+            .tree;
+        assert!(loaded.nodes.len() < removed);
+        assert!(loaded.nodes[0].scan.uncertain());
+        assert!(
+            loaded
+                .nodes
+                .iter()
+                .enumerate()
+                .all(|(id, n)| n.parent.is_none_or(|p| p < id))
+        );
+    }
+    #[test]
+    fn version_three_migrates_without_inventing_interrupted_state() {
+        let (_dir, options, config) = fixture();
+        let cache = Cache::new(&options, &config).unwrap().unwrap();
+        let p = Progress::default();
+        let tree = scan(options, std::sync::Arc::default()).unwrap();
+        cache.save(&tree, &p).unwrap();
+        cache
+            .open()
+            .unwrap()
+            .execute_batch("ALTER TABLE snapshots DROP COLUMN interrupted; PRAGMA user_version=3;")
+            .unwrap();
+        assert!(
+            !cache.load_snapshot(&p).unwrap().unwrap().tree.nodes[0]
+                .scan
+                .uncertain()
+        );
     }
 
     #[test]

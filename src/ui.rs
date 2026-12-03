@@ -1673,7 +1673,8 @@ pub fn run(
     cache_config: CacheConfig,
 ) -> io::Result<i32> {
     // Ratatui's guard restores terminal modes on return, errors, and panics.
-    ratatui::run(|terminal| -> io::Result<i32> {
+    let mut cancellation_notice = None;
+    let result = ratatui::run(|terminal| -> io::Result<i32> {
         let root_label = display_name(options.path.as_os_str());
         let mut start = Instant::now();
         let rescan_options = options.clone();
@@ -1771,7 +1772,7 @@ pub fn run(
         app.scanning = scanning;
         app.cached_refresh = cached_age.is_some();
         app.cache_age = cached_age.map(|age| (age, Instant::now()));
-        app.cache_was_partial = cached_age.is_some() && app.tree.error_count > 0;
+        app.cache_was_partial = cached_age.is_some() && app.tree.nodes[0].scan.uncertain();
         app.notice = if let Some(age) = cached_age {
             format!(
                 "Cached snapshot from {age}s ago; unvisited/missing entries remain until refresh completes"
@@ -1787,6 +1788,7 @@ pub fn run(
         let mut dirty = true;
         let mut live_changed = false;
         let mut last_refresh = Instant::now();
+        let mut checkpoint_revision = 1u64;
         type DeleteResult = (Outcome, io::Result<Tree>, PathBuf, Option<String>);
         let (delete_tx, delete_rx) = mpsc::channel::<DeleteResult>();
         let mut deletion_worker = DeletionWorker {
@@ -1794,8 +1796,17 @@ pub fn run(
             progress: progress.clone(),
         };
         loop {
+            if progress.is_cancelled() && !app.busy {
+                if app.scanning && session.checkpoints.enabled() {
+                    app.notice = "Saving partial results before exiting…".into();
+                    terminal.draw(|frame| app.draw(frame))?;
+                    cancellation_notice = session.checkpoints.save_on_cancel(&app.tree);
+                }
+                return Ok(130);
+            }
             if app.refresh_requested {
                 app.refresh_requested = false;
+                checkpoint_revision = 1;
                 progress.entries.store(0, Ordering::Relaxed);
                 progress.errors.store(0, Ordering::Relaxed);
                 progress.phase.store(0, Ordering::Relaxed);
@@ -1809,7 +1820,7 @@ pub fn run(
                 );
                 app.scanning = true;
                 app.cached_refresh = true;
-                app.cache_was_partial = app.tree.error_count > 0;
+                app.cache_was_partial = app.tree.nodes[0].scan.uncertain();
                 app.refresh_error = None;
                 if app.cache_age.is_none() {
                     app.cache_age = Some((0, Instant::now()));
@@ -1834,6 +1845,7 @@ pub fn run(
                         });
                     }
                     live_state.as_mut().unwrap().apply(&mut app.tree, event);
+                    checkpoint_revision = checkpoint_revision.saturating_add(1);
                     live_changed = true;
                 }
                 match session.completed.try_recv() {
@@ -1882,6 +1894,12 @@ pub fn run(
                     last_refresh = Instant::now();
                 }
             }
+            if app.scanning
+                && let Some(message) = session.checkpoints.tick(&app.tree, checkpoint_revision)
+            {
+                app.notice = display_name(message.as_ref());
+                dirty = true;
+            }
             if !numeric && !app.tree.nodes.is_empty() {
                 for &owner in app.tree.nodes[0].owners.keys() {
                     if requested_owners.insert(owner) {
@@ -1913,9 +1931,6 @@ pub fn run(
                     .unwrap()
                     .join()
                     .map_err(|_| io::Error::other("deletion worker panicked"))?;
-            }
-            if progress.is_cancelled() && !app.busy {
-                return Ok(130);
             }
             if app.delete_requested {
                 app.delete_requested = false;
@@ -1988,13 +2003,13 @@ pub fn run(
                         {
                             progress.cancel();
                             if !app.busy {
-                                return Ok(130);
+                                continue;
                             }
                         }
                         if app.key(key) {
                             if app.scanning {
                                 progress.cancel();
-                                return Ok(130);
+                                continue;
                             }
                             return Ok(
                                 if app.deletion_errors
@@ -2014,7 +2029,11 @@ pub fn run(
                 }
             }
         }
-    })
+    });
+    if let Some(message) = cancellation_notice {
+        eprintln!("{message}");
+    }
+    result
 }
 
 #[cfg(test)]

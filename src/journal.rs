@@ -389,6 +389,36 @@ mod tests {
         assert!(plan_with(&tree, &old, vec![], &p, get).is_err());
     }
     #[test]
+    fn unchanged_refresh_removes_its_periodic_preview_and_rejects_late_writes() {
+        let (_dir, options, tree, old) = fixture();
+        let db = tempfile::tempdir().unwrap();
+        let config = CacheConfig {
+            enabled: true,
+            journal: true,
+            path: Some(db.path().join("cache.sqlite")),
+        };
+        let initial = Cache::new(&options, &config).unwrap().unwrap();
+        let p = Progress::default();
+        initial.save_snapshot(&tree, &p, Some(&old)).unwrap();
+        let refreshing = Cache::new(&options, &config).unwrap().unwrap();
+        let loaded = refreshing.load_snapshot(&p).unwrap().unwrap();
+        refreshing.save_partial(tree.clone()).unwrap();
+        assert!(
+            refreshing
+                .load_snapshot(&p)
+                .unwrap()
+                .unwrap()
+                .journal
+                .is_none()
+        );
+        refreshing.advance(&loaded, &old, &p).unwrap();
+        refreshing.save_partial(tree).unwrap();
+        let done = refreshing.load_snapshot(&p).unwrap().unwrap();
+        assert!(done.journal.is_some());
+        assert!(!done.tree.nodes[0].scan.uncertain());
+    }
+
+    #[test]
     fn checkpoint_advance_cannot_overwrite_newer_snapshot_or_ignore_cancellation() {
         let (_dir, options, tree, old) = fixture();
         let db = tempfile::tempdir().unwrap();

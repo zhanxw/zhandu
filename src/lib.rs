@@ -1,4 +1,5 @@
 pub mod cache;
+mod checkpoint;
 mod deletion;
 mod journal;
 pub mod model;
