@@ -293,14 +293,29 @@ If a runner change prevents a tagged release from building, dispatch the build w
 
 [zhandu-vis](zhandu-vis/README.md) is an independent executable in this repository. It opens your saved scans in a local browser dashboard with **cushioned treemap, sunburst, icicle, circle packing, Voronoi treemap, Sankey, age–size scatter, and Hilbert map** lenses.
 
-Install or upgrade the companion separately:
+Install or upgrade the companion without Cargo/Rust:
+
+**macOS / Linux** (Intel/x64 or ARM64):
 
 ```sh
-cargo install zhandu-vis --locked
-zhandu-vis
+curl -fsSL https://raw.githubusercontent.com/zhanxw/zhandu/main/zhandu-vis/install.sh | sh
 ```
 
-Without Cargo, download a [zhandu-vis binary archive](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.0), verify its checksum, extract it, and run the executable. Builds cover Linux x64/ARM64, macOS Intel/Apple Silicon, and Windows x64. The existing zhandu installers continue to install the terminal program only.
+**Windows x64** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/zhanxw/zhandu/main/zhandu-vis/install.ps1 | iex
+```
+
+Run the same command again to upgrade to the latest stable companion release. Stop the viewer before upgrading. Downloads are checksum-verified before replacement. macOS/Linux installs to `~/.local/bin` (add it to PATH if needed); Windows installs to `%LOCALAPPDATA%\zhandu-vis\bin` and updates your user/current PowerShell PATH. No administrator access is needed. Linux requires glibc 2.35+ (x64) or 2.39+ (ARM64).
+
+See [installation options](zhandu-vis/README.md#install-and-run) for version pinning with `ZHANDU_VIS_VERSION`, custom destinations with `ZHANDU_VIS_INSTALL_DIR`, and manual downloads. These installers upgrade only the companion; the terminal program keeps its separate installer.
+
+With Rust installed, use `cargo install zhandu-vis --locked`. Then run:
+
+```sh
+zhandu-vis
+```
 
 For a repository checkout, use `cargo install --locked --path zhandu-vis` instead. Rust 1.89+ is required for source builds; Node.js is not needed to build or run the companion.
 

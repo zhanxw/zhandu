@@ -10,16 +10,49 @@ A separate, read-only browser companion for zhandu. Eight lenses explore saved d
 
 ## Install and run
 
-Install or upgrade with Rust 1.89+:
+Install or upgrade without Cargo/Rust:
+
+**macOS / Linux** (Intel/x64 or ARM64):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zhanxw/zhandu/main/zhandu-vis/install.sh | sh
+```
+
+**Windows x64** (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/zhanxw/zhandu/main/zhandu-vis/install.ps1 | iex
+```
+
+Run the same command again to upgrade to the latest stable **companion** release. Stop the viewer before upgrading, especially on Windows. Both installers verify the release SHA-256 checksum and executable version before replacing an existing installation. No administrator access is required.
+
+macOS/Linux installs to `~/.local/bin`; if needed, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc` and run it in the current terminal. Windows installs to `%LOCALAPPDATA%\zhandu-vis\bin` and adds it to the user and current PowerShell PATH. Set `ZHANDU_VIS_INSTALL_DIR` to customize the destination (custom Windows destinations do not change PATH).
+
+To pin a version instead of installing the latest:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zhanxw/zhandu/main/zhandu-vis/install.sh | ZHANDU_VIS_VERSION=v0.1.0 sh
+```
+
+```powershell
+$env:ZHANDU_VIS_VERSION='v0.1.0'; irm https://raw.githubusercontent.com/zhanxw/zhandu/main/zhandu-vis/install.ps1 | iex
+```
+
+Unset `ZHANDU_VIS_VERSION` before upgrading to the latest (`unset ZHANDU_VIS_VERSION` in a Unix shell; `Remove-Item Env:ZHANDU_VIS_VERSION` in PowerShell). Full tags such as `zhandu-vis-v0.1.0` are also accepted. Latest-version discovery uses the GitHub API; if it is rate-limited, retry later or pin a known version.
+
+Prebuilt targets: Linux x64 (glibc 2.35+) and ARM64 (glibc 2.39+), macOS Intel and Apple Silicon, and Windows x64. Alpine/musl and other Windows architectures need a source build. You can also [download an archive manually](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.0). The terminal program and companion have separate installers and upgrade independently.
+
+Alternatively, install or upgrade with Rust 1.89+:
 
 ```sh
 cargo install zhandu-vis --locked
-zhandu-vis
 ```
 
-Without Cargo, download the archive for your platform from the [GitHub release](https://github.com/zhanxw/zhandu/releases/tag/zhandu-vis-v0.1.0), verify it against `SHA256SUMS`, extract it, and run `zhandu-vis` (`zhandu-vis.exe` on Windows). To upgrade, stop the viewer and replace the executable with the new version.
+Start the viewer after completing a scan with zhandu:
 
-Prebuilt targets: Linux x64 (glibc 2.35+) and ARM64 (glibc 2.39+), macOS Intel and Apple Silicon, and Windows x64. The archives include the frontend and dependency licenses. The existing zhandu shell/PowerShell installers install the terminal program only; they do not install this companion.
+```sh
+zhandu-vis
+```
 
 For a source checkout:
 

@@ -41,6 +41,13 @@ jobs:
       - run: cargo clippy --locked --manifest-path zhandu-vis/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --manifest-path zhandu-vis/Cargo.toml
       - run: cargo build --locked --release --manifest-path zhandu-vis/Cargo.toml
+      - name: Test Unix installer
+        if: runner.os != 'Windows'
+        run: python3 zhandu-vis/scripts/test_install_sh.py
+      - name: Test Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./zhandu-vis/scripts/test_install_ps1.ps1 -Binary ./zhandu-vis/target/release/zhandu-vis.exe
       - uses: actions/setup-node@v4
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         with:
