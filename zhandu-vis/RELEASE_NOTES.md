@@ -14,7 +14,7 @@ cargo install zhandu-vis --locked
 zhandu-vis
 ```
 
-Without Cargo, download the archive for your OS and architecture, verify its SHA-256 against `SHA256SUMS`, extract it, and run `zhandu-vis` (`zhandu-vis.exe` on Windows). Finish a scan in zhandu first, or use `--database PATH` to select an existing schema-v3 cache from the same operating system.
+Without Cargo, download the archive for your OS and architecture, verify its SHA-256 against `SHA256SUMS`, extract it, and run `zhandu-vis` (`zhandu-vis.exe` on Windows). Finish a scan in zhandu first, or use `--database PATH` to select an existing schema-v2/v3 cache from the same operating system.
 
 Binaries: Linux x64 (glibc 2.35+) / ARM64 (glibc 2.39+), macOS Intel / Apple Silicon, and Windows x64. No notarization or Authenticode signing is provided.
 

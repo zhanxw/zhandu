@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     ptr,
     sync::{
-        Mutex,
+        Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -222,6 +222,7 @@ struct Collector {
     path_key: usize,
     inode_key: usize,
     state: Mutex<Collected>,
+    history_ready: Condvar,
 }
 extern "C" fn callback(
     _: *mut c_void,
@@ -252,6 +253,7 @@ extern "C" fn callback(
             }
             if flag & 0x10 != 0 {
                 state.history = true;
+                collector.history_ready.notify_all();
                 continue;
             }
             let dict = CFArrayGetValueAtIndex(paths, i as isize);
@@ -338,6 +340,7 @@ fn replay(root: PathBuf, token: Token, inodes: HashSet<u64>) -> io::Result<Vec<P
         path_key: path_key.0 as usize,
         inode_key: inode_key.0 as usize,
         state: Mutex::default(),
+        history_ready: Condvar::new(),
     });
     // SAFETY: CoreFoundation objects follow Create/Copy ownership. The context is
     // borrowed until Stream is dropped, before collector is inspected or freed.
@@ -385,6 +388,23 @@ fn replay(root: PathBuf, token: Token, inodes: HashSet<u64>) -> io::Result<Vec<P
         if FSEventStreamStart(stream.stream) == 0 {
             return Err(err("cannot start journal replay"));
         }
+        // Start is asynchronous. Wait for the history barrier before flushing
+        // live events; flushing immediately after Start can race registration
+        // on fast hosted machines and return only HistoryDone, missing edits.
+        let state = collector
+            .state
+            .lock()
+            .map_err(|_| err("journal callback failed"))?;
+        let (state, _) = collector
+            .history_ready
+            .wait_timeout_while(state, Duration::from_secs(1), |state| {
+                !state.history && !state.invalid
+            })
+            .map_err(|_| err("journal callback failed"))?;
+        if !state.history || state.invalid {
+            return Err(err("journal history barrier unavailable"));
+        }
+        drop(state);
         // Apple documents that this delivers all events already occurred before
         // returning. A separate worker bounds the caller's wait if the daemon hangs.
         FSEventStreamFlushSync(stream.stream);

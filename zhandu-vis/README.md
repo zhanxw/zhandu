@@ -40,7 +40,7 @@ zhandu-vis --database /path/to/scans.sqlite3
 zhandu-vis --no-open --port 6174
 ```
 
-Finish a scan in zhandu first if the cache does not exist. The viewer supports current **schema version 3**, on the OS that produced the cache. Unsupported versions are rejected without migrations. The default bind address is `127.0.0.1` (localhost), with an available port chosen automatically. The complete printed URL contains a per-launch access token; browser reloads retain it for the current tab, and use that URL when opening another tab. No frontend CDN, Node.js installation, or network access is needed at runtime or for a normal Cargo build.
+Finish a scan in zhandu first if the cache does not exist. The viewer supports current **schema versions 2 and 3** (zhandu 0.7.0 and current source builds), on the OS that produced the cache. Unsupported versions are rejected without migrations. The default bind address is `127.0.0.1` (localhost), with an available port chosen automatically. The complete printed URL contains a per-launch access token; browser reloads retain it for the current tab, and use that URL when opening another tab. No frontend CDN, Node.js installation, or network access is needed at runtime or for a normal Cargo build.
 
 ## Remote access and bind addresses
 

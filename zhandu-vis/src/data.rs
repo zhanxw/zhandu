@@ -53,8 +53,8 @@ fn source(path: &Path) -> Result<Connection> {
     c.busy_timeout(Duration::from_millis(50))?;
     let app: i64 = c.pragma_query_value(None, "application_id", |r| r.get(0))?;
     let version: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if app != 0x5A445531 || version != 3 {
-        return Err("Expected a zhandu schema-v3 cache; run a current zhandu scan first".into());
+    if app != 0x5A445531 || !(2..=3).contains(&version) {
+        return Err("Expected a zhandu schema-v2/v3 cache; run zhandu 0.7.0 or newer first".into());
     }
     c.execute_batch("PRAGMA query_only=ON; PRAGMA cache_size=-2048;")?;
     Ok(c)
@@ -557,6 +557,18 @@ mod tests {
         c.pragma_update(None, "user_version", 99).unwrap();
         assert!(snapshots(&path).is_err());
     }
+    #[test]
+    fn reads_released_v070_schema_without_migrating_it() {
+        let (_temp, path) = fixture();
+        let c = Connection::open(&path).unwrap();
+        c.pragma_update(None, "user_version", 2).unwrap();
+        drop(c);
+        let before = std::fs::read(&path).unwrap();
+        let store = Store::import(&path, 1, &|_| {}).unwrap();
+        assert_eq!(store.entry(0).unwrap().allocated, 125);
+        assert_eq!(std::fs::read(path).unwrap(), before);
+    }
+
     #[test]
     fn rejects_snapshot_replaced_between_batches() {
         let (_temp, path) = fixture();
