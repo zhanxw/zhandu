@@ -2,6 +2,11 @@
 # Install/upgrade a verified GitHub release without Rust or administrator access.
 set -eu
 fail() { printf '%s\n' "zhandu-vis installer: $*" >&2; exit 1; }
+with_scanner=${ZHANDU_VIS_WITH_SCANNER:-0}
+for arg in "$@"; do
+    case "$arg" in --with-scanner) with_scanner=1 ;; *) fail "Unknown option: $arg (supported: --with-scanner)" ;; esac
+done
+case "$with_scanner" in 0|1) ;; *) fail 'ZHANDU_VIS_WITH_SCANNER must be 0 or 1.' ;; esac
 for tool in curl tar awk uname mktemp tr; do
     command -v "$tool" >/dev/null 2>&1 || fail "Required command missing: $tool"
 done
@@ -87,6 +92,10 @@ chmod 755 "$binary"
 actual=$("$binary" --version) || fail 'Binary cannot run on this system. Linux requires glibc 2.35+ (x64) or 2.39+ (ARM64). Existing installation was not changed.'
 [ "$actual" = "zhandu-vis ${version#v}" ] || fail 'Downloaded binary has an unexpected version.'
 install_dir=${ZHANDU_VIS_INSTALL_DIR:-"$HOME/.local/bin"}
+if [ "$with_scanner" = 1 ]; then
+    curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/zhanxw/zhandu/main/install.sh -o "$work/install-scanner.sh"
+    ZHANDU_INSTALL_DIR="$install_dir" sh "$work/install-scanner.sh"
+fi
 mkdir -p "$install_dir"
 [ ! -d "$install_dir/zhandu-vis" ] || fail "Destination is a directory: $install_dir/zhandu-vis"
 staged=$(mktemp "$install_dir/.zhandu-vis-install.XXXXXX")

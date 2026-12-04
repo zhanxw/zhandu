@@ -21,7 +21,7 @@ const size=n=>{if(!n)return '0 B';const i=Math.min(5,Math.floor(Math.log(n)/Math
 function status(text,error=false){$('status').textContent=text;$('status').classList.toggle('error',error);}
 async function api(path,options={}){const r=await fetch('/api/'+path,{...options,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});const j=await r.json();if(!r.ok)throw Error(j.error||r.statusText);return j;}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function roots(snapshots=null){snapshots??=await api('snapshots');listedSnapshots=snapshots;for(const s of [...snapshots].reverse())observedSnapshots.set(s.scope_key,s.generation);const previous=$('snapshot').value;$('snapshot').replaceChildren();for(const s of snapshots){const o=new Option(`${s.root} · ${new Date(s.saved*1000).toLocaleString()}${s.interrupted?' · interrupted':s.errors?' · incomplete':''}`,s.id);$('snapshot').add(o);}if([...$('snapshot').options].some(o=>o.value===previous))$('snapshot').value=previous;if(!snapshots.length)throw Error('No saved scans. Run zhandu, finish a scan, then reopen this viewer.');}
+async function roots(snapshots=null){snapshots??=await api('snapshots');listedSnapshots=snapshots;for(const s of [...snapshots].reverse())observedSnapshots.set(s.scope_key,s.generation);const previous=$('snapshot').value;$('snapshot').replaceChildren();for(const s of snapshots){const o=new Option(`${s.root} · ${new Date(s.saved*1000).toLocaleString()}${s.interrupted?' · interrupted':s.errors?' · incomplete':''}`,s.id);$('snapshot').add(o);}if([...$('snapshot').options].some(o=>o.value===previous))$('snapshot').value=previous;$('setup').hidden=!!snapshots.length;for(const selector of ['.controls','.workspace','.details','#pause'])document.querySelector(selector).hidden=!snapshots.length;$('snapshot').disabled=!snapshots.length;$('refresh').disabled=!snapshots.length;if(!snapshots.length){status('Waiting for the first saved scan…');return false;}return true;}
 async function load(refresh=false,refreshMetadata=false,background=false){const g=++generation;loading=true;replacing=background;pending=null;status(background?'Updated snapshot found · preparing replacement…':'Loading view…');if(!background)$('chart').style.opacity='.45';try {
  const request={directory_key:data&&node===data.tree.id?data.directory_key:null,preserve_path:refresh,snapshot:Number($('snapshot').value),node,kind:$('kind').value,owner:$('owner').value.trim(),metric:metric(),files:['scatter','hilbert'].includes(lens),metadata:lens==='scatter',refresh_metadata:refreshMetadata,refresh,top:$('scope').value==='top'};
  activeMetadata=request.metadata;
@@ -58,7 +58,7 @@ function setLens(key){
 for(const [key,label] of lenses){const b=document.createElement('button');const name=document.createElement('span'),detail=document.createElement('small');name.textContent=label;detail.textContent=lensSubtitles[key];b.append(name,detail);b.dataset.lens=key;b.setAttribute('aria-pressed',key===lens);b.onclick=()=>setLens(key);$('lenses').append(b);}
 $('refresh-times').onclick=()=>load(false,true);
 $('scope').onchange=()=>load();
-$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume visual updates':'Pause visual updates';$('pause').setAttribute('aria-pressed',paused);if(!paused&&pending){data=pending;if(!data.preview)node=data.tree.id;pending=null;render();status(data.preview?'Preview · background processing continues':'Saved snapshot · read-only');}};
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Resume graph updates':'Pause graph updates';$('pause').setAttribute('aria-pressed',paused);if(!paused&&pending){data=pending;if(!data.preview)node=data.tree.id;pending=null;render();status(data.preview?'Preview · background processing continues':'Saved snapshot · read-only');}};
 function present(value){if(paused){pending=value;return;}data=value;if(!value.preview)node=value.tree.id;$('chart').style.opacity='1';render();}
 $('snapshot').onchange=()=>{node=0;load();};$('metric').onchange=()=>load();$('kind').onchange=()=>{$('owner-label').hidden=$('apply').hidden=$('kind').value==='all';$('owner').value='';updateOwners();if($('kind').value==='all')load();};$('apply').onclick=()=>load();$('owner').onkeydown=e=>{if(e.key==='Enter')load();};$('refresh').onclick=async()=>{try{await roots();await load(true,false,true);}catch(e){status(e.message,true);}};
 function updateOwners(){if(!data)return;const list=$('kind').value==='gid'?data.groups:data.users;$('owners').replaceChildren(...list.map(o=>new Option(`${o.id} · ${size(o.bytes)}`,o.id)));}
@@ -144,12 +144,20 @@ function topCoverage(){const percent=data.scope_bytes?100*data.tree[metric()]/da
 function fileCoverage(){if(data.top)return topCoverage();const bytes=data.files.reduce((s,e)=>s+e[metric()],0);return `Largest ${data.files.length} files represent ${data.tree[metric()]?(100*bytes/data.tree[metric()]).toFixed(1):0}% of this view; selection capped at 512.`;}
 function short(s,n){n=Math.max(4,Math.floor(n));return s.length>n?s.slice(0,n-1)+'…':s;}
 window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(render,150);});
+function intervalLabel(seconds){if(seconds%86400===0)return seconds/86400+' days';if(seconds%3600===0)return seconds/3600+(seconds===3600?' hour':' hours');if(seconds%60===0)return seconds/60+' minutes';return seconds+' seconds';}
+function relativeTime(saved){const seconds=Math.max(0,Date.now()/1000-saved);if(seconds<60)return 'just now';const minutes=Math.floor(seconds/60);if(minutes<60)return minutes+(minutes===1?' minute':' minutes')+' ago';const hours=Math.floor(minutes/60);return hours+(hours===1?' hour':' hours')+' ago';}
+if(/Win/i.test(navigator.platform))$('setup-install').textContent="$env:ZHANDU_VIS_WITH_SCANNER='1'; irm https://raw.githubusercontent.com/zhanxw/zhandu/main/zhandu-vis/install.ps1 | iex";
 async function checkUpdates(){
  if(checking)return;checking=true;
  try{
-  const scan=await api('rescan');$('rescan').disabled=!scan.enabled||scan.running;
+  const scan=await api('rescan');$('rescan').disabled=!scan.enabled||scan.running||!$('snapshot').value;
   $('rescan').title=scan.enabled?'Scan this saved root using zhandu --scan-only':'Rescans disabled by --no-auto-rescan';
-  $('rescan').textContent=scan.running?'Scanning filesystem…':'Rescan filesystem';$('auto-rescan').hidden=!scan.automatic;$('auto-rescan').textContent=scan.paused?'Resume automatic refresh':'Pause automatic refresh';$('auto-rescan').dataset.paused=String(scan.paused);$('auto-rescan').setAttribute('aria-pressed',String(scan.paused));$('scan-status').textContent=[scan.last_completed?'Last completed scan: '+new Date(scan.last_completed*1000).toLocaleString():scan.observed?'No completed scan for the viewed root':'Checking snapshot freshness…',scan.automatic?(scan.paused?'Automatic refresh paused':scan.next_due?'Next freshness check due: '+new Date(scan.next_due*1000).toLocaleString():'Automatic refresh enabled'):'Automatic refresh off',scan.message].filter(Boolean).join(' · ');
+  $('rescan').textContent=scan.running?'Scanning…':'Scan now';$('auto-rescan').hidden=!scan.automatic;$('auto-rescan').textContent=scan.paused?'Resume scheduling':'Pause scheduling';$('auto-rescan').dataset.paused=String(scan.paused);$('auto-rescan').setAttribute('aria-pressed',String(scan.paused));$('last-scan').textContent=scan.running?'Scan in progress':scan.last_completed?'Last scan: '+relativeTime(scan.last_completed):scan.initial_scan?'Preparing first scan':'Last scan: not available';
+  $('auto-summary').textContent='Automatic refresh: '+(!scan.automatic?'off':scan.paused?'paused':'every '+intervalLabel(scan.interval_seconds));
+  $('scan-status').textContent=[scan.last_completed?'Last completed: '+new Date(scan.last_completed*1000).toLocaleString():null,scan.next_due?'Next due: '+new Date(scan.next_due*1000).toLocaleString():null,scan.message].filter(Boolean).join(' · ');
+  if(/failed|cannot|incomplete|incompatible|did not complete/i.test(scan.message||''))$('scan-details').open=true;
+  if(!data&&scan.message)$('setup-message').textContent=scan.message;
+  if(!data&&!loading&&!$('snapshot').value){if(await roots())await load();}
   if(!data&&!loading&&!paused){
    const previous=listedSnapshots.find(s=>String(s.id)===$('snapshot').value);
    if(previous){const snapshots=await api('snapshots');const next=snapshots.find(s=>s.scope_key===previous.scope_key);if(next&&next.generation!==previous.generation){await roots(snapshots);$('snapshot').value=String(next.id);await load(true,false,true);}}
@@ -163,5 +171,5 @@ async function checkUpdates(){
 }
 $('auto-rescan').onclick=async()=>{try{await api('auto-rescan',{method:'POST',body:JSON.stringify({paused:$('auto-rescan').dataset.paused!=='true'})});await checkUpdates();}catch(e){$('scan-status').textContent=e.message;}};
 $('rescan').onclick=async()=>{try{$('rescan').disabled=true;await api('rescan',{method:'POST',body:JSON.stringify({snapshot:Number($('snapshot').value)})});await checkUpdates();}catch(e){$('scan-status').textContent=e.message;$('rescan').disabled=false;}};
-setInterval(checkUpdates,5000);checkUpdates();
-try{await roots();await load();}catch(e){status(e.message,true);}
+setInterval(checkUpdates,5000);
+try{if(await roots())await load();await checkUpdates();}catch(e){status(e.message,true);}

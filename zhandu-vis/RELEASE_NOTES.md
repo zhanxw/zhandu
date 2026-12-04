@@ -1,3 +1,10 @@
+## zhandu-vis 0.4.0
+
+- `zhandu-vis PATH` can create a first scan in the background and open its saved results automatically. Empty caches show setup guidance instead of terminating the viewer.
+- Explicit combined installation: `install.sh --with-scanner` or `ZHANDU_VIS_WITH_SCANNER=1` installs/upgrades the scanner beside the viewer.
+- Compact scan freshness controls separate filesystem scans, timestamp refresh, scheduling pauses and graph pauses.
+- Shorter quick-start READMEs link to full guides and a slower captioned walkthrough.
+
 **zhandu-vis 0.3.0** automatically refreshes stale viewed roots after one hour by default.
 
 - `--rescan-after 6h` changes the threshold; `--no-auto-rescan` disables filesystem scanning.

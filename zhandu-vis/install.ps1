@@ -5,6 +5,7 @@
     if ($env:OS -ne 'Windows_NT') { throw 'Use install.sh on macOS or Linux.' }
     $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     if ($arch -ne 'AMD64') { throw 'The prebuilt Windows binary supports x64. Other architectures need a source build.' }
+    if ($env:ZHANDU_VIS_WITH_SCANNER -and $env:ZHANDU_VIS_WITH_SCANNER -notin @('0','1')) { throw 'ZHANDU_VIS_WITH_SCANNER must be 0 or 1.' }
     $releaseUrl = 'https://github.com/zhanxw/zhandu/releases'
     $version = $env:ZHANDU_VIS_VERSION
     if (-not $version) {
@@ -45,6 +46,15 @@
         $installDir = if ($env:ZHANDU_VIS_INSTALL_DIR) { $env:ZHANDU_VIS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'zhandu-vis\bin' }
         $installDir = [IO.Path]::GetFullPath($installDir)
         New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+        if ($env:ZHANDU_VIS_WITH_SCANNER -eq '1') {
+            $scannerScript = Join-Path $work 'install-scanner.ps1'
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/zhanxw/zhandu/main/install.ps1' -OutFile $scannerScript
+            $previousScannerDir = $env:ZHANDU_INSTALL_DIR
+            try {
+                $env:ZHANDU_INSTALL_DIR = $installDir
+                & ([scriptblock]::Create((Get-Content -Raw -LiteralPath $scannerScript)))
+            } finally { $env:ZHANDU_INSTALL_DIR = $previousScannerDir }
+        }
         $destination = Join-Path $installDir 'zhandu-vis.exe'
         $staged = Join-Path $installDir ([guid]::NewGuid().ToString() + '.exe')
         Copy-Item -LiteralPath $binary -Destination $staged

@@ -20,7 +20,9 @@ use tiny_http::{Header, Response, Server, StatusCode};
     about = "Explore saved disk usage with eight lenses and automatic background refresh"
 )]
 struct Args {
-    /// Existing zhandu scan database (defaults to the platform's zhandu cache)
+    /// Directory to view; create its first saved scan in the background if needed
+    path: Option<PathBuf>,
+    /// Shared zhandu scan database (defaults to the platform's zhandu cache)
     #[arg(long)]
     database: Option<PathBuf>,
     /// Bind IP address (or localhost); use 0.0.0.0 for all IPv4 interfaces
@@ -172,13 +174,32 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .database
         .or_else(data::default_database)
         .ok_or("No default cache path; pass --database")?;
-    // Fail helpfully without creating a source database.
-    data::snapshots(&database).map_err(|e| {
-        format!(
-            "{}: {e}. Scan with zhandu first, or pass --database.",
-            database.display()
-        )
-    })?;
+    let requested_root = args
+        .path
+        .as_ref()
+        .map(|path| {
+            std::fs::canonicalize(path)
+                .map_err(|e| format!("Cannot open directory {}: {e}", path.display()))
+        })
+        .transpose()?;
+    if requested_root.as_ref().is_some_and(|p| !p.is_dir()) {
+        return Err("PATH must be a directory".into());
+    }
+    // A missing database is a first-run state, not a fatal error. Never create it ourselves.
+    let saved = if database.exists() {
+        data::snapshots(&database).map_err(|e| {
+            format!(
+                "{}: {e}. Choose a supported cache with --database.",
+                database.display()
+            )
+        })?
+    } else {
+        vec![]
+    };
+    let initial_root = requested_root
+        .as_ref()
+        .filter(|root| !saved.iter().any(|s| &s.root_path == *root))
+        .cloned();
     let server = Server::http(SocketAddr::new(args.host, args.port))?;
     let address = server
         .server_addr()
@@ -370,6 +391,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         !args.no_auto_rescan,
         args.allow_rescan,
         args.rescan_after,
+        initial_root,
     );
     let mut next = 0;
     while running.load(std::sync::atomic::Ordering::Relaxed) {
@@ -437,8 +459,17 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 include_bytes!("../web/vendor.js").to_vec(),
             ),
             ("GET", "/style.css") => (200, "text/css", include_bytes!("../web/style.css").to_vec()),
-            ("GET", "/api/snapshots") => match data::snapshots(&database) {
-                Ok(v) => (200, "application/json", serde_json::to_vec(&v)?),
+            ("GET", "/api/snapshots") => match if database.exists() {
+                data::snapshots(&database)
+            } else {
+                Ok(vec![])
+            } {
+                Ok(mut v) => {
+                    if let Some(root) = &requested_root {
+                        v.retain(|s| &s.root_path == root);
+                    }
+                    (200, "application/json", serde_json::to_vec(&v)?)
+                }
                 Err(e) => (
                     400,
                     "application/json",

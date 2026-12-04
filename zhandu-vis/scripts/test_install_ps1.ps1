@@ -4,6 +4,8 @@ $Binary = (Resolve-Path $Binary).Path
 $installer = Join-Path (Split-Path $PSScriptRoot -Parent) 'install.ps1'
 $root = Join-Path ([IO.Path]::GetTempPath()) ('zhandu-vis-installer-' + [guid]::NewGuid())
 $originalDir = $env:ZHANDU_VIS_INSTALL_DIR
+$originalCombined = $env:ZHANDU_VIS_WITH_SCANNER
+$env:ZHANDU_VIS_WITH_SCANNER = $null
 $originalVersion = $env:ZHANDU_VIS_VERSION
 $version = 'v' + ((& $Binary --version) -replace '^zhandu-vis ', '')
 $originalFixtures = $env:ZHANDU_VIS_TEST_FIXTURES
@@ -22,6 +24,7 @@ function Invoke-WebRequest {
     param([string]$Uri, [string]$OutFile, [switch]$UseBasicParsing)
     $fixtureRoot = $env:ZHANDU_VIS_TEST_FIXTURES
     $fixtureVersion = (Get-Content (Join-Path $fixtureRoot 'version')).Trim()
+    if ($Uri -eq 'https://raw.githubusercontent.com/zhanxw/zhandu/main/install.ps1') { Copy-Item (Join-Path $fixtureRoot 'scanner.ps1') $OutFile; return }
     if (-not $Uri.StartsWith('https://github.com/zhanxw/zhandu/releases/')) { throw 'Unexpected URL' }
     if (-not $Uri.Contains("/download/zhandu-vis-$fixtureVersion/")) { throw 'Missing release' }
     Copy-Item (Join-Path $fixtureRoot ($Uri.Split('/')[-1])) $OutFile
@@ -60,7 +63,16 @@ try {
     Assert-Installed
     & $installer
     Assert-Installed
+    Set-Content (Join-Path $root 'scanner.ps1') 'Set-Content (Join-Path $env:ZHANDU_INSTALL_DIR "scanner-marker") "installed"'
+    $env:ZHANDU_VIS_WITH_SCANNER = '1'
+    & $installer
+    if (-not (Test-Path (Join-Path $env:ZHANDU_VIS_INSTALL_DIR 'scanner-marker'))) { throw 'Scanner installed in wrong directory' }
+    Remove-Item (Join-Path $env:ZHANDU_VIS_INSTALL_DIR 'scanner-marker')
     $before = (Get-FileHash $destination).Hash
+    Set-Content (Join-Path $root 'scanner.ps1') 'throw "Scanner install failed"'
+    Expect-Failure
+    if ((Get-FileHash $destination).Hash -ne $before) { throw 'Scanner failure changed viewer' }
+    $env:ZHANDU_VIS_WITH_SCANNER = $null
     $env:ZHANDU_VIS_VERSION = '../invalid'
     Expect-Failure
     $env:ZHANDU_VIS_VERSION = 'v99.99.99'
@@ -74,6 +86,7 @@ try {
     if (@(Get-ChildItem $env:ZHANDU_VIS_INSTALL_DIR).Count -ne 1) { throw 'Staged files were not cleaned up' }
     Write-Host 'PASS: install, upgrade, reinstall, pinning, invalid version, missing downloads, checksum rejection, preservation, cleanup'
 } finally {
+    $env:ZHANDU_VIS_WITH_SCANNER = $originalCombined
     $env:ZHANDU_VIS_TEST_FIXTURES = $originalFixtures
     $env:ZHANDU_VIS_INSTALL_DIR = $originalDir
     $env:ZHANDU_VIS_VERSION = $originalVersion

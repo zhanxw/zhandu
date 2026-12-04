@@ -41,6 +41,8 @@ if url.startswith('https://api.github.com/repos/zhanxw/zhandu/releases?'):
   print(json.dumps([{'tag_name':'v9.0.0','draft':False,'prerelease':False,'body':'"tag_name": "zhandu-vis-v99.0.0"'}, {'tag_name':'zhandu-vis-v2.0.0','draft':True,'prerelease':False}, {'tag_name':'zhandu-vis-v1.9.0','draft':False,'prerelease':True}]))
  else:
   print(json.dumps([{'tag_name':'zhandu-vis-v1.0.1','draft':False,'prerelease':False,'assets':[{'name':'something'}]}]))
+elif url == 'https://raw.githubusercontent.com/zhanxw/zhandu/main/install.sh':
+ shutil.copyfile(pathlib.Path(os.environ['FIXTURES'])/'scanner.sh',args[args.index('-o')+1])
 else:
  assert url.startswith('https://github.com/zhanxw/zhandu/releases/download/zhandu-vis-')
  version,name=url.split('/')[-2:]
@@ -53,17 +55,24 @@ else:
     dest = root / 'install with spaces'
     env = dict(os.environ, PATH=str(tools)+os.pathsep+os.environ['PATH'], FIXTURES=str(fixtures), ZHANDU_VIS_INSTALL_DIR=str(dest))
     env.pop('ZHANDU_VIS_VERSION', None)
-    def run(version=None, success=True):
+    def run(version=None, success=True, combined=False):
         settings = dict(env)
         if version: settings['ZHANDU_VIS_VERSION'] = version
-        result = subprocess.run(['sh', str(installer)], env=settings, capture_output=True, text=True)
+        result = subprocess.run(['sh', str(installer)]+(['--with-scanner'] if combined else []), env=settings, capture_output=True, text=True)
         assert (result.returncode == 0) == success, result.stdout + result.stderr
     run('zhandu-vis-v1.0.0')
     binary = dest / 'zhandu-vis'
     assert subprocess.check_output([str(binary), '--version']).strip() == b'zhandu-vis 1.0.0'
     run()
     assert subprocess.check_output([str(binary), '--version']).strip() == b'zhandu-vis 1.0.1'
+    assert not (dest / 'zhandu').exists()
+    (fixtures / 'scanner.sh').write_text('#!/bin/sh\nmkdir -p "$ZHANDU_INSTALL_DIR"\nprintf scanner > "$ZHANDU_INSTALL_DIR/zhandu"\n')
+    run(combined=True)
+    assert (dest / 'zhandu').read_text() == 'scanner'
     before = binary.read_bytes()
+    (fixtures / 'scanner.sh').write_text('#!/bin/sh\nexit 1\n')
+    run('v1.0.0', combined=True, success=False)
+    assert binary.read_bytes() == before
     run()  # idempotent reinstall
     run('v9.9.9', success=False)
     run('../invalid', success=False)

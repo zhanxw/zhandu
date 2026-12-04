@@ -55,6 +55,7 @@ impl Scheduler {
         automatic: bool,
         manual: bool,
         threshold: u64,
+        initial_root: Option<PathBuf>,
     ) -> Self {
         let enabled = automatic || manual;
         let control = Arc::new(Mutex::new(Control {
@@ -62,7 +63,7 @@ impl Scheduler {
             manual: None,
             paused: false,
             stopped: false,
-            status: json!({"enabled":enabled,"automatic":automatic,"paused":false,"running":false,"message":"","last_completed":null,"next_due":null,"attempts":0}),
+            status: json!({"enabled":enabled,"automatic":automatic,"paused":false,"running":false,"message":"","last_completed":null,"next_due":null,"attempts":0,"interval_seconds":threshold,"initial_scan":initial_root.is_some()}),
         }));
         let child = Arc::new(Mutex::new(None::<Child>));
         let c = control.clone();
@@ -75,6 +76,8 @@ impl Scheduler {
             let mut message = String::new();
             let mut count = 0;
             let mut active_scope = None::<String>;
+            let mut bootstrap = initial_root;
+            let mut boot_started = false;
             loop {
                 std::thread::sleep(Duration::from_millis(100));
                 let (selected, manual, paused) = {
@@ -84,6 +87,40 @@ impl Scheduler {
                     }
                     (c.target, c.manual.take(), c.paused)
                 };
+                if let Some(root) = bootstrap.take() {
+                    if automatic {
+                        let mut p = process.lock().unwrap();
+                        if c.lock().unwrap().stopped {
+                            break;
+                        }
+                        match std::process::Command::new(&scanner)
+                            .arg("--scan-only")
+                            .arg("--cache-db")
+                            .arg(&database)
+                            .arg("--")
+                            .arg(&root)
+                            .stdin(std::process::Stdio::null())
+                            .stdout(std::process::Stdio::null())
+                            .spawn()
+                        {
+                            Ok(child) => {
+                                *p = Some(child);
+                                boot_started = true;
+                                message = format!(
+                                    "Creating the first scan of {}. Results appear when it is saved.",
+                                    root.display()
+                                );
+                            }
+                            Err(e) => {
+                                message = format!(
+                                    "Cannot start the first scan: {e}. Install zhandu 0.8.0+ or use --scanner PATH, then restart this command."
+                                )
+                            }
+                        }
+                    } else {
+                        message="No saved scan for PATH. Omit --no-auto-rescan to create it, or run zhandu PATH --scan-only first.".into();
+                    }
+                }
                 let mut running = false;
                 {
                     let mut p = process.lock().unwrap();
@@ -98,6 +135,10 @@ impl Scheduler {
                                     }
                                 }
                                 message=match code.code(){Some(0)=>"Scan complete; saved snapshot updated".into(),Some(2)=>"Scan incomplete or scanner incompatible; previous complete snapshot retained. Requires zhandu 0.8.0+; see terminal details. Retrying in 5 minutes.".into(),_=>"Scan failed. Install zhandu 0.8.0+ or use --scanner PATH; see terminal output. Retrying in 5 minutes.".into()};
+                                if boot_started && !code.success() {
+                                    message="Initial scan did not complete. Check terminal details and zhandu 0.8.0+ availability, then restart with PATH.".into();
+                                }
+                                boot_started = false;
                                 *p = None;
                             }
                             Ok(None) => running = true,
@@ -115,6 +156,11 @@ impl Scheduler {
                     continue;
                 }
                 last_tick = Instant::now();
+                if !database.exists() {
+                    let mut state = c.lock().unwrap();
+                    state.status = json!({"enabled":enabled,"automatic":automatic,"paused":state.paused,"running":running,"message":message,"interval_seconds":threshold,"initial_scan":boot_started,"last_completed":null,"next_due":null,"attempts":count});
+                    continue;
+                }
                 let snapshots = match data::snapshots(&database) {
                     Ok(s) => s,
                     Err(e) => {
@@ -190,7 +236,7 @@ impl Scheduler {
                     due.max(attempts.get(key).map_or(0, |(_, time)| time + RETRY as i64))
                 });
                 let mut state = c.lock().unwrap();
-                state.status = json!({"enabled":enabled,"automatic":automatic,"paused":state.paused,"running":running,"message":message,"last_completed":completed,"next_due":if automatic&&!state.paused{next_due}else{None},"attempts":count,"observed":scope.is_some()});
+                state.status = json!({"enabled":enabled,"automatic":automatic,"paused":state.paused,"running":running,"message":message,"last_completed":completed,"next_due":if automatic&&!state.paused{next_due}else{None},"attempts":count,"observed":scope.is_some(),"interval_seconds":threshold,"initial_scan":boot_started});
             }
         });
         Self {

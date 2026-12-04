@@ -44,3 +44,7 @@ real rescan. The recording shows refreshed data, a full-path tooltip, and automa
 pause/resume. No scanner delay or fake graph result is injected. Total playback is condensed
 to 14 seconds; this is an introduction, not a speed benchmark. Output is H.264 MP4 plus a
 looping GIF; neither has audio. Both READMEs link the recordings.
+
+## Slower first-run walkthrough
+
+[Captioned walkthrough](zhandu-walkthrough.mp4) · [Transcript and reproduction](walkthrough.md). Normal playback speed, with nine seconds per explanation. The existing 14-second overview remains available.
